@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Merry Christmas · 奶蛙高定抽象圣诞树</title>
+  <link rel="stylesheet" href="style.css?v=4" />
+</head>
+<body>
+  <!-- Background starry gold canvas -->
+  <canvas id="bgCanvas"></canvas>
+
+  <!-- Disco laser overlay -->
+  <div id="discoOverlay" class="disco-overlay" aria-hidden="true"></div>
+
+  <!-- Danmaku layer -->
+  <div id="danmakuLayer" class="danmaku-layer" aria-hidden="true"></div>
+
+  <!-- Flying kangaroos layer -->
+  <div id="flyLayer" class="fly-layer" aria-hidden="true"></div>
+
+  <!-- Main Stage -->
+  <main id="stage" class="stage">
+    <!-- Elegant Gold Greeting -->
+    <header class="greeting-panel">
+      <div class="greeting-decor-row">
+        <img class="greeting-bell" src="assets/sprites/decor_bow_bell.png" alt="圣诞铃铛蝴蝶结" />
+        <div class="greeting-badge">✦ 2026 黑金高定 · 抽象宇宙限定 ✦</div>
+      </div>
+      <h1 class="greeting-title">Merry <br />Christmas</h1>
+      <div class="greeting-to-wrap">
+        <span class="greeting-to-prefix">To</span>
+        <span id="recipientName" class="greeting-to-name" title="点击修改收件人名字">You</span>
+        <button id="editNameBtn" class="icon-btn" title="自定义收件人名字">✎</button>
+      </div>
+      <p class="greeting-hint">左右滑动可 360° 转动圣诞树 · 戳「奶蛙」捧腹大笑 · 点礼盒抽盲盒 · 搓下方 DJ 大碟变速</p>
+    </header>
+
+    <!-- Tree Stage Container -->
+    <section id="treeContainer" class="tree-container" aria-label="奶蛙叠罗汉圣诞树">
+      <!-- Ambient warm glow behind the tree -->
+      <div class="tree-aura"></div>
+
+      <!-- Apex Star Flare -->
+      <div id="apexStar" class="apex-star" aria-hidden="true">
+        <div class="star-core"></div>
+        <div class="star-ray star-ray-h"></div>
+        <div class="star-ray star-ray-v"></div>
+        <div class="star-ray star-ray-d1"></div>
+        <div class="star-ray star-ray-d2"></div>
+      </div>
+
+      <!-- Naiwa sprites injected by JS -->
+      <div id="treeNodes" class="tree-nodes"></div>
+
+      <!-- Glowing Spiral Ribbon Foreground Canvas -->
+      <canvas id="ribbonCanvas" class="ribbon-canvas"></canvas>
+
+      <!-- Illustrated Mystery Gift Boxes at the Base -->
+      <div id="giftRow" class="gift-row" aria-label="神秘圣诞礼盒盲盒">
+        <button class="lux-gift gift-img-btn gift-s1" data-gift="0" title="点击随机拆开一个抽象圣诞事件">
+          <img src="assets/sprites/gift_green_stack.png" alt="圣诞礼盒" draggable="false" />
+        </button>
+        <button class="lux-gift gift-img-btn gift-s2" data-gift="1" title="点击随机拆开一个抽象圣诞事件">
+          <img src="assets/sprites/gift_red_gold.png" alt="圣诞礼盒" draggable="false" />
+        </button>
+        <button class="lux-gift gift-img-btn gift-s3" data-gift="2" title="点击随机拆开一个抽象圣诞事件">
+          <img src="assets/sprites/gift_red_holly.png" alt="圣诞礼盒" draggable="false" />
+        </button>
+        <button class="lux-gift gift-img-btn gift-s4" data-gift="3" title="点击随机拆开一个抽象圣诞事件">
+          <img src="assets/sprites/gift_red_green.png" alt="圣诞礼盒" draggable="false" />
+        </button>
+        <button class="lux-gift gift-img-btn gift-s5" data-gift="4" title="点击随机拆开一个抽象圣诞事件">
+          <img src="assets/sprites/gift_teal_round.png" alt="圣诞礼盒" draggable="false" />
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Quick Rebuild Pill (appears only when tree is kicked/collapsed) -->
+  <button id="rebuildPill" class="rebuild-pill hidden">✨ 合体奶蛙圣诞树</button>
+
+  <!-- Niulai Dramatic Event Overlay -->
+  <div id="niulaiOverlay" class="niulai-overlay hidden" aria-hidden="true">
+    <div class="niulai-ring"></div>
+    <img id="niulaiSprite" class="niulai-sprite" src="assets/sprites/niulai_front.png" alt="牛来" />
+    <div id="niulaiText" class="niulai-text">妈——妈————</div>
+  </div>
+
+  <!-- Daishu Peek-a-boo Popup -->
+  <div id="daishuPopup" class="daishu-popup hidden" aria-live="polite">
+    <img class="daishu-face" src="assets/sprites/daishu_closeup.png" alt="胆子肥嘟嘟袋鼠" />
+    <div class="daishu-bubble">
+      <div class="daishu-quote">「你的胆子真是肥嘟嘟的！」</div>
+      <div id="daishuFortune" class="daishu-fortune">圣诞签：今年一定不熬夜（才怪）</div>
+    </div>
+  </div>
+
+  <!-- Thanos Family Portrait Showcase -->
+  <div id="thanosCard" class="thanos-card hidden" aria-live="polite">
+    <button id="closeThanosBtn" class="thanos-close" title="收起全家福">✕</button>
+    <div class="thanos-frame">
+      <img src="assets/sprites/thanos_family.jpg" alt="灭霸全家福" />
+    </div>
+    <div class="thanos-caption">🟣 灭霸的爸爸是灭建国 · 灭霸全家福给您拜早年！</div>
+  </div>
+
+  <!-- Shanshenbu Dance Video Showcase -->
+  <div id="danceCard" class="dance-card hidden" aria-live="polite">
+    <button id="closeDanceBtn" class="thanos-close" title="收起舞蹈秀">✕</button>
+    <div class="dance-frame">
+      <video id="danceVideo" src="assets/media/dance_shanshenbu.mp4" playsinline preload="metadata"></video>
+    </div>
+    <div class="dance-caption">🕺 奶蛙绝活三连：闪身步 · 浪子踢球 · 狗熊哆嗦毛！</div>
+  </div>
+
+  <!-- Top-Right Utility Bar + Runaway Button -->
+  <div class="top-tools">
+    <button id="giftBgmBtn" class="tool-pill hidden" title="点击暂停礼盒点歌">🎶 暂停 BGM</button>
+    <button id="bgmBtn" class="tool-pill" title="播放/暂停八音盒圣诞歌">🎵 八音盒: 关</button>
+    <button id="runawayBtn" class="tool-pill runaway-btn" title="点我试试">🔇 别笑了</button>
+  </div>
+
+  <!-- Bottom DJ Turntable Deck -->
+  <section class="dj-deck" aria-label="鬼畜 DJ 打碟台">
+    <!-- Left Status Readout -->
+    <div class="dj-readout dj-readout-left">
+      <span class="dj-tag">鬼畜变速</span>
+      <strong id="speedVal" class="dj-value">1.0x</strong>
+    </div>
+
+    <!-- Center Spinning Vinyl Platter -->
+    <div class="dj-platter-wrap">
+      <!-- LED Progress Ring -->
+      <svg class="dj-led-ring" viewBox="0 0 140 140" aria-hidden="true">
+        <circle class="led-track" cx="70" cy="70" r="63" />
+        <circle id="ledArc" class="led-arc" cx="70" cy="70" r="63" />
+      </svg>
+
+      <!-- Interactive Vinyl Disc -->
+      <div id="djDisc" class="dj-disc" title="顺/逆时针拖动转动大碟调节变速，点中心或猛转开启鬼畜蹦迪">
+        <div class="disc-grooves"></div>
+        <div class="disc-sheen"></div>
+        <div class="disc-marker"></div>
+        <button id="discCenterBtn" class="disc-label" title="点击切换鬼畜蹦迪模式">
+          <img src="assets/sprites/naiwa_peace.png" alt="DJ奶蛙" />
+          <span id="discModeBadge" class="disc-badge">PLAY</span>
+        </button>
+      </div>
+
+      <!-- Tonearm (clicking it also toggles Disco!) -->
+      <button id="djTonearm" class="dj-tonearm" title="拨动唱臂开关鬼畜蹦迪">
+        <span class="arm-pivot"></span>
+        <span class="arm-rod"></span>
+        <span class="arm-head"></span>
+      </button>
+    </div>
+
+    <!-- Right Disco Status Readout -->
+    <div class="dj-readout dj-readout-right">
+      <span class="dj-tag">蹦迪状态</span>
+      <strong id="discoStatus" class="dj-value dj-status-off">优雅高定</strong>
+    </div>
+  </section>
+
+  <!-- Name Edit Modal -->
+  <div id="nameModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>定制专属抽象圣诞贺卡</h3>
+      <p>修改收件人名字，复制链接即可直接发给朋友！</p>
+      <input id="nameInput" type="text" maxlength="24" placeholder="输入名字，如 Justin / 铁柱" />
+      <div class="modal-actions">
+        <button id="copyLinkBtn" class="ctrl-btn ctrl-warm">🔗 复制专属链接</button>
+        <button id="saveNameBtn" class="ctrl-btn ctrl-gold">✨ 确定</button>
+        <button id="closeModalBtn" class="ctrl-btn">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=3"></script>
+</body>
+</html>

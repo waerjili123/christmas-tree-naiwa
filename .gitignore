@@ -1,0 +1,8 @@
+# Raw uncropped assets (already processed into assets/)
+素材/
+backup_v1_static/
+
+# OS / Editor junk
+.DS_Store
+Thumbs.db
+*.log
