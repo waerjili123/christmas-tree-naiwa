@@ -515,23 +515,26 @@ body.disco-mode .naiwa-node.apex-node.idle {
   100% { transform: scale(1, 1); }
 }
 
-/* Quick Rebuild Floating Pill — centered between gift boxes and DJ deck */
+/* Quick Rebuild Floating Pill — dead-center right below the 5 gift boxes */
 .rebuild-pill {
-  position: fixed;
-  left: 50%;
-  bottom: 164px;
-  transform: translateX(-50%);
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -15.5%;
+  margin: 0 auto;
+  width: fit-content;
   z-index: 70;
-  padding: 10px 22px;
+  padding: 10px 24px;
   border-radius: 999px;
   border: 1.5px solid var(--gold-1);
-  background: linear-gradient(135deg, rgba(245, 209, 118, 0.32), rgba(140, 88, 12, 0.85));
+  background: linear-gradient(135deg, rgba(245, 209, 118, 0.32), rgba(140, 88, 12, 0.88));
   backdrop-filter: blur(10px);
   color: #fff9e5;
   font-size: 14px;
   font-weight: 800;
   letter-spacing: 1px;
   cursor: pointer;
+  white-space: nowrap;
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.7), 0 0 22px rgba(255, 215, 90, 0.55);
   animation: slamPop 0.35s cubic-bezier(0.2, 1.5, 0.4, 1) both;
 }
@@ -541,7 +544,7 @@ body.disco-mode .naiwa-node.apex-node.idle {
 }
 
 .rebuild-pill:hover {
-  transform: translateX(-50%) scale(1.06);
+  transform: scale(1.06);
 }
 
 /* Niulai Dramatic Overlay */
@@ -1257,7 +1260,7 @@ body.disco-mode .dj-tonearm {
     font-size: 17px;
   }
   .rebuild-pill {
-    bottom: 138px;
+    bottom: -16%;
   }
   .daishu-popup {
     right: 12px;
