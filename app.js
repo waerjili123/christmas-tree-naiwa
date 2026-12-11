@@ -36,8 +36,10 @@
     bgmYemen: 'assets/media/bgm_yemen.m4a',
   };
 
-  // Hot SFX keys pre-decoded into Web Audio AudioBuffers (<1ms trigger, 100+ concurrency)
+  // Priority-ordered audio prefetch: tiny hot SFX first (129KB), then BGMs smallest-to-largest (1.1MB)
   const HOT_SFX_KEYS = ['laugh', 'niulai', 'daishu'];
+  const BGM_KEYS = ['bgmYemen', 'bgm520', 'bgmThanos', 'bgmYuai'];
+  const ALL_AUDIO_KEYS = [...HOT_SFX_KEYS, ...BGM_KEYS];
 
   const FORTUNES = [
     '圣诞签：明年一定不熬夜（奶蛙听完已经捧腹大笑了）',
@@ -170,15 +172,15 @@
   };
 
   /* =========================================================
-   * 3. Tiered Audio Engine
-   *    - Hot SFX (129KB total): Web Audio API AudioBuffer (<1ms, 100+ concurrent, iOS-safe)
-   *    - Long BGM: Reusable singleton HTMLAudioElement streaming lossless M4A
-   *    - Music Box: Shared AudioContext oscillator
+   * 3. Unified Web Audio Engine (Smooth Hardware Scratch + Zero-Latency)
+   *    - All 7 clips (1.23MB total) decode into Web Audio AudioBuffers
+   *    - DJ speed changes use playbackRate.setTargetAtTime() (120fps silky smooth on iOS!)
+   *    - Background staged prefetch: sprites/hot-SFX first, then BGMs smallest->largest
    * =======================================================*/
   let sharedAudioCtx = null;
-  const rawSfxBuffers = new Map();     // src -> ArrayBuffer
-  const decodedSfxBuffers = new Map(); // src -> AudioBuffer
-  const sfxDecodePromises = new Map(); // src -> Promise<AudioBuffer | null>
+  const rawAudioBuffers = new Map();     // src -> ArrayBuffer
+  const decodedAudioBuffers = new Map(); // src -> AudioBuffer
+  const audioDecodePromises = new Map(); // src -> Promise<AudioBuffer | null>
 
   function getAudioCtx() {
     if (!sharedAudioCtx) {
@@ -198,57 +200,85 @@
     return sharedAudioCtx;
   }
 
-  function decodeHotSfx(src) {
-    if (decodedSfxBuffers.has(src)) return Promise.resolve(decodedSfxBuffers.get(src));
-    if (sfxDecodePromises.has(src)) return sfxDecodePromises.get(src);
+  function decodeAudioSrc(src) {
+    if (decodedAudioBuffers.has(src)) return Promise.resolve(decodedAudioBuffers.get(src));
+    if (audioDecodePromises.has(src)) return audioDecodePromises.get(src);
 
     const ctx = getAudioCtx();
     if (!ctx) return Promise.resolve(null);
 
-    const p = (rawSfxBuffers.has(src)
-      ? Promise.resolve(rawSfxBuffers.get(src).slice(0))
+    const p = (rawAudioBuffers.has(src)
+      ? Promise.resolve(rawAudioBuffers.get(src).slice(0))
       : fetch(src).then((r) => r.arrayBuffer()).then((ab) => {
-          rawSfxBuffers.set(src, ab);
+          rawAudioBuffers.set(src, ab);
           return ab.slice(0);
         })
     )
       .then((copy) => ctx.decodeAudioData(copy))
       .then((audioBuf) => {
-        decodedSfxBuffers.set(src, audioBuf);
+        decodedAudioBuffers.set(src, audioBuf);
         return audioBuf;
       })
       .catch(() => null);
 
-    sfxDecodePromises.set(src, p);
+    audioDecodePromises.set(src, p);
     return p;
   }
 
-  // Silently prefetch tiny hot SFX (129KB total) when idle; decode on first user gesture
-  function prefetchHotSfx() {
-    const startFetch = () => {
-      HOT_SFX_KEYS.forEach((k) => {
-        const src = MEDIA[k];
-        if (!rawSfxBuffers.has(src)) {
-          fetch(src)
-            .then((r) => (r.ok ? r.arrayBuffer() : null))
-            .then((ab) => {
-              if (!ab) return;
-              rawSfxBuffers.set(src, ab);
-              if (sharedAudioCtx) decodeHotSfx(src);
-            })
-            .catch(() => {});
-        }
+  // Stage 1: Prefetch hot SFX (129KB) + popup sprites (~250KB) right after first paint
+  // Stage 2: Sequentially prefetch 4 BGMs (smallest -> largest) so gift box plays instantaneously
+  function prefetchAllAssets() {
+    const warmImages = () => {
+      const popupImgs = [
+        SPRITES.santaCos,
+        SPRITES.niulai[0], SPRITES.niulai[1], SPRITES.niulai[2],
+        SPRITES.daishu[0], SPRITES.daishu[1], SPRITES.daishu[2],
+        'assets/sprites/daishu_closeup.webp',
+        'assets/sprites/thanos_family.webp',
+        'assets/sprites/dance_poster.webp',
+      ];
+      popupImgs.forEach((url) => {
+        const im = new Image();
+        im.decoding = 'async';
+        im.src = url;
       });
     };
+
+    const fetchRaw = (src) => {
+      if (rawAudioBuffers.has(src)) return Promise.resolve();
+      return fetch(src)
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((ab) => {
+          if (!ab) return;
+          rawAudioBuffers.set(src, ab);
+          if (sharedAudioCtx && sharedAudioCtx.state === 'running') {
+            decodeAudioSrc(src);
+          }
+        })
+        .catch(() => {});
+    };
+
+    const runStages = () => {
+      warmImages();
+      // Stage 1: Hot SFX in parallel (tiny: 18KB, 44KB, 67KB)
+      Promise.all(HOT_SFX_KEYS.map((k) => fetchRaw(MEDIA[k]))).then(() => {
+        // Stage 2: BGMs sequentially smallest->largest so we never saturate mobile bandwidth
+        let chain = Promise.resolve();
+        BGM_KEYS.forEach((k) => {
+          chain = chain.then(() => fetchRaw(MEDIA[k]));
+        });
+      });
+    };
+
     if ('requestIdleCallback' in window) {
-      requestIdleCallback(startFetch, { timeout: 1500 });
+      requestIdleCallback(runStages, { timeout: 1200 });
     } else {
-      setTimeout(startFetch, 350);
+      setTimeout(runStages, 250);
     }
   }
 
   // Continuously listen on all valid user gestures until AudioContext is genuinely running
-  let sfxDecodeStarted = false;
+  let audioDecodeStarted = false;
   const UNLOCK_EVENTS = ['pointerdown', 'click', 'touchend', 'keydown'];
 
   function detachUnlockListeners() {
@@ -261,9 +291,13 @@
     const ctx = getAudioCtx();
     if (!ctx) return;
 
-    if (!sfxDecodeStarted) {
-      sfxDecodeStarted = true;
-      HOT_SFX_KEYS.forEach((k) => decodeHotSfx(MEDIA[k]));
+    if (!audioDecodeStarted) {
+      audioDecodeStarted = true;
+      HOT_SFX_KEYS.forEach((k) => decodeAudioSrc(MEDIA[k]));
+      // Also decode any BGMs already fetched in background
+      BGM_KEYS.forEach((k) => {
+        if (rawAudioBuffers.has(MEDIA[k])) decodeAudioSrc(MEDIA[k]);
+      });
     }
 
     const clickedBgmToggle = e && e.target && e.target.closest && e.target.closest('#bgmBtn');
@@ -298,31 +332,63 @@
     }).catch(() => {});
   }, false);
 
-  // Reusable singleton <audio> for streaming long gift BGMs (zero decoder leaks)
+  // Reusable singleton <audio> ONLY as instant fallback before AudioBuffer finishes decoding
   const bgmAudioEl = new Audio();
   bgmAudioEl.preload = 'none';
   let bgmElCleanup = null;
 
-  function playHotSfx(src, { start = 0, end = null, rate = state.rate, volume = 1.0, onEnded = null } = {}) {
-    const ctx = getAudioCtx();
-    const buf = decodedSfxBuffers.get(src);
+  function makeThrottledMediaRateTarget(mediaEl) {
+    let lastApplied = mediaEl.playbackRate || 1.0;
+    let lastTs = 0;
+    let pendingTimer = null;
+    const apply = (r) => {
+      lastApplied = r;
+      lastTs = performance.now();
+      try { mediaEl.playbackRate = r; } catch (_) {}
+    };
+    return {
+      setRate(r) {
+        const now = performance.now();
+        if (now - lastTs >= 55 && Math.abs(r - lastApplied) >= 0.025) {
+          clearTimeout(pendingTimer);
+          apply(r);
+        } else {
+          clearTimeout(pendingTimer);
+          pendingTimer = setTimeout(() => apply(state.rate), 60);
+        }
+      },
+      dispose() {
+        clearTimeout(pendingTimer);
+      },
+    };
+  }
 
-    // Fast path: <1ms zero-allocation Web Audio BufferSource
+  function playWebAudioClip(src, { start = 0, end = null, rate = state.rate, volume = 1.0, onEnded = null } = {}) {
+    const ctx = getAudioCtx();
+    const buf = decodedAudioBuffers.get(src);
+
+    // Fast & silky-smooth path: Web Audio BufferSource with hardware playbackRate smoothing
     if (ctx && buf) {
       const source = ctx.createBufferSource();
       source.buffer = buf;
-      source.playbackRate.value = rate; // Web Audio naturally shifts pitch with rate!
+      source.playbackRate.setValueAtTime(rate, ctx.currentTime);
 
       const gain = ctx.createGain();
-      gain.gain.value = Math.min(1, Math.max(0, volume));
+      gain.gain.setValueAtTime(Math.min(1, Math.max(0, volume)), ctx.currentTime);
 
       source.connect(gain);
       gain.connect(ctx.destination);
 
       const rateTarget = {
         setRate(r) {
-          try { source.playbackRate.value = r; } catch (_) {}
+          try {
+            // 15ms hardware exponential smoothing -> 120fps silky vinyl scratch on iOS & desktop!
+            source.playbackRate.setTargetAtTime(r, ctx.currentTime, 0.015);
+          } catch (_) {
+            try { source.playbackRate.value = r; } catch (__) {}
+          }
         },
+        dispose() {},
       };
       state.activeRateTargets.add(rateTarget);
 
@@ -346,9 +412,9 @@
       return { stop: cleanup };
     }
 
-    // Trigger background decode for subsequent clicks, and fall back to lightweight HTMLAudio immediately
-    if (ctx) decodeHotSfx(src);
-    return playHtmlAudio(new Audio(src), { start, end, rate, volume, onEnded, isSingleton: false });
+    // Trigger background decode so next play (and DJ scratch) is 100% Web Audio
+    if (ctx) decodeAudioSrc(src);
+    return null;
   }
 
   function playHtmlAudio(audio, { src = null, start = 0, end = null, rate = state.rate, volume = 1.0, onEnded = null, isSingleton = false } = {}) {
@@ -364,11 +430,7 @@
     audio.playbackRate = rate;
     audio.preservesPitch = false;
 
-    const rateTarget = {
-      setRate(r) {
-        try { audio.playbackRate = r; } catch (_) {}
-      },
-    };
+    const rateTarget = makeThrottledMediaRateTarget(audio);
     state.activeRateTargets.add(rateTarget);
 
     let stopped = false;
@@ -384,6 +446,7 @@
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('ended', onEndedEv);
       audio.removeEventListener('loadedmetadata', startPlay);
+      rateTarget.dispose();
       state.activeRateTargets.delete(rateTarget);
       if (isSingleton && bgmElCleanup === cleanup) bgmElCleanup = null;
       if (onEnded) onEnded();
@@ -418,8 +481,13 @@
   }
 
   function playClip(src, opts = {}) {
-    if (src === MEDIA.laugh || src === MEDIA.niulai || src === MEDIA.daishu) {
-      return playHotSfx(src, opts);
+    // Prefer Web Audio BufferSource for ALL clips (SFX + BGMs) for <1ms start & silky smooth DJ scratch!
+    const waHandle = playWebAudioClip(src, opts);
+    if (waHandle) return waHandle;
+
+    const isHotSfx = (src === MEDIA.laugh || src === MEDIA.niulai || src === MEDIA.daishu);
+    if (isHotSfx) {
+      return playHtmlAudio(new Audio(src), { ...opts, isSingleton: false });
     }
     return playHtmlAudio(bgmAudioEl, { ...opts, src, isSingleton: true });
   }
@@ -1257,6 +1325,7 @@
     if (!dom.danceVideo) return;
     dom.danceVideo.pause();
     if (danceRateTarget) {
+      if (danceRateTarget.dispose) danceRateTarget.dispose();
       state.activeRateTargets.delete(danceRateTarget);
       danceRateTarget = null;
     }
@@ -1333,15 +1402,12 @@
     dom.danceCard.style.animation = '';
 
     const vid = dom.danceVideo;
-    vid.currentTime = 0;
+    if (vid.readyState < 1) vid.load();
+    try { vid.currentTime = 0; } catch (_) {}
     vid.playbackRate = state.rate;
     vid.preservesPitch = false;
 
-    danceRateTarget = {
-      setRate(r) {
-        try { vid.playbackRate = r; } catch (_) {}
-      },
-    };
+    danceRateTarget = makeThrottledMediaRateTarget(vid);
     state.activeRateTargets.add(danceRateTarget);
 
     const p = vid.play();
@@ -1760,6 +1826,6 @@
   initTreeOrbitRotation();
   bindEvents();
   enableDefaultBgm();
-  prefetchHotSfx();
+  prefetchAllAssets();
   startMasterLoop();
 })();
