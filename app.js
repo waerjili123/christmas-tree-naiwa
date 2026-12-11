@@ -183,7 +183,14 @@
   function getAudioCtx() {
     if (!sharedAudioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) sharedAudioCtx = new AC();
+      if (AC) {
+        sharedAudioCtx = new AC();
+        sharedAudioCtx.addEventListener('statechange', () => {
+          if (sharedAudioCtx.state === 'running' && state.bgmPlaying && !musicBoxLoopRunning) {
+            startMusicBoxLoop();
+          }
+        });
+      }
     }
     if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
       sharedAudioCtx.resume().catch(() => {});
@@ -240,29 +247,56 @@
     }
   }
 
-  // Unlock AudioContext & eagerly decode prefetched SFX on first user interaction
-  let audioUnlocked = false;
+  // Continuously listen on all valid user gestures until AudioContext is genuinely running
+  let sfxDecodeStarted = false;
+  const UNLOCK_EVENTS = ['pointerdown', 'click', 'touchend', 'keydown'];
+
+  function detachUnlockListeners() {
+    UNLOCK_EVENTS.forEach((ev) => {
+      window.removeEventListener(ev, unlockAudioOnGesture, { capture: true });
+    });
+  }
+
   function unlockAudioOnGesture(e) {
-    if (audioUnlocked) return;
-    audioUnlocked = true;
     const ctx = getAudioCtx();
-    if (ctx) {
+    if (!ctx) return;
+
+    if (!sfxDecodeStarted) {
+      sfxDecodeStarted = true;
       HOT_SFX_KEYS.forEach((k) => decodeHotSfx(MEDIA[k]));
-      const clickedBgmToggle = e && e.target && e.target.closest && e.target.closest('#bgmBtn');
-      if (clickedBgmToggle) return;
-      if (ctx.state === 'suspended') {
-        ctx.resume().then(() => {
-          if (state.bgmPlaying && !musicBoxLoopRunning) {
-            startMusicBoxLoop();
-          }
-        }).catch(() => {});
-      } else if (state.bgmPlaying && !musicBoxLoopRunning) {
-        startMusicBoxLoop();
+    }
+
+    const clickedBgmToggle = e && e.target && e.target.closest && e.target.closest('#bgmBtn');
+    const tryStart = () => {
+      if (ctx.state === 'running') {
+        detachUnlockListeners();
+        if (!clickedBgmToggle && state.bgmPlaying && !musicBoxLoopRunning) {
+          startMusicBoxLoop();
+        }
       }
+    };
+
+    if (ctx.state === 'running') {
+      tryStart();
+    } else {
+      ctx.resume().then(tryStart).catch(() => {});
     }
   }
-  window.addEventListener('pointerdown', unlockAudioOnGesture, { capture: true, passive: true });
-  window.addEventListener('keydown', unlockAudioOnGesture, { capture: true, passive: true });
+
+  UNLOCK_EVENTS.forEach((ev) => {
+    window.addEventListener(ev, unlockAudioOnGesture, { capture: true, passive: true });
+  });
+
+  // Zero-click autoplay support inside WeChat built-in browser
+  document.addEventListener('WeixinJSBridgeReady', () => {
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    ctx.resume().then(() => {
+      if (state.bgmPlaying && !musicBoxLoopRunning) {
+        startMusicBoxLoop();
+      }
+    }).catch(() => {});
+  }, false);
 
   // Reusable singleton <audio> for streaming long gift BGMs (zero decoder leaks)
   const bgmAudioEl = new Audio();
