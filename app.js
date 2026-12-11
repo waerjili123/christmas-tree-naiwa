@@ -182,6 +182,35 @@
   const decodedAudioBuffers = new Map(); // src -> AudioBuffer
   const audioDecodePromises = new Map(); // src -> Promise<AudioBuffer | null>
 
+  // iOS 17+ native AudioSession API: force Web Audio API onto media Playback channel (ignores hardware silent switch!)
+  try {
+    if ('audioSession' in navigator) {
+      navigator.audioSession.type = 'playback';
+    }
+  } catch (_) {}
+
+  // Tiny 44-byte silent WAV Data URI to switch iOS <=16 / WeChat WKWebView AVAudioSession to Playback on first gesture
+  const SILENT_WAV_URI = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+  let iosSessionUnlocked = false;
+  function unlockIosPlaybackSession() {
+    if (iosSessionUnlocked) return;
+    iosSessionUnlocked = true;
+    try {
+      if ('audioSession' in navigator) {
+        navigator.audioSession.type = 'playback';
+      }
+    } catch (_) {}
+    try {
+      const a = new Audio(SILENT_WAV_URI);
+      a.setAttribute('playsinline', '');
+      a.volume = 0.01;
+      const p = a.play();
+      if (p && p.catch) p.catch(() => { iosSessionUnlocked = false; });
+    } catch (_) {
+      iosSessionUnlocked = false;
+    }
+  }
+
   function getAudioCtx() {
     if (!sharedAudioCtx) {
       const AC = window.AudioContext || window.webkitAudioContext;
@@ -267,6 +296,10 @@
         BGM_KEYS.forEach((k) => {
           chain = chain.then(() => fetchRaw(MEDIA[k]));
         });
+        // Stage 3: Warm tiny 477KB dance video into HTTP cache so opening it never shows a black box
+        chain.then(() => {
+          fetch('assets/media/dance_shanshenbu.mp4?v=2').catch(() => {});
+        });
       });
     };
 
@@ -279,7 +312,7 @@
 
   // Continuously listen on all valid user gestures until AudioContext is genuinely running
   let audioDecodeStarted = false;
-  const UNLOCK_EVENTS = ['pointerdown', 'click', 'touchend', 'keydown'];
+  const UNLOCK_EVENTS = ['touchstart', 'pointerdown', 'click', 'touchend', 'keydown'];
 
   function detachUnlockListeners() {
     UNLOCK_EVENTS.forEach((ev) => {
@@ -288,6 +321,9 @@
   }
 
   function unlockAudioOnGesture(e) {
+    // 1. Force iOS / WeChat WKWebView into Playback AudioSession (bypasses hardware silent switch!)
+    unlockIosPlaybackSession();
+
     const ctx = getAudioCtx();
     if (!ctx) return;
 
@@ -303,7 +339,7 @@
     const clickedBgmToggle = e && e.target && e.target.closest && e.target.closest('#bgmBtn');
     const tryStart = () => {
       if (ctx.state === 'running') {
-        detachUnlockListeners();
+        if (iosSessionUnlocked) detachUnlockListeners();
         if (!clickedBgmToggle && state.bgmPlaying && !musicBoxLoopRunning) {
           startMusicBoxLoop();
         }
@@ -439,28 +475,26 @@
     };
     const onEndedEv = () => cleanup();
 
+    const onSeekReady = () => {
+      if (stopped) return;
+      if (start > 0) {
+        try { audio.currentTime = start; } catch (_) {}
+      }
+      audio.playbackRate = state.rate;
+      audio.preservesPitch = false;
+    };
+
     const cleanup = () => {
       if (stopped) return;
       stopped = true;
       audio.pause();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('ended', onEndedEv);
-      audio.removeEventListener('loadedmetadata', startPlay);
+      audio.removeEventListener('loadedmetadata', onSeekReady);
       rateTarget.dispose();
       state.activeRateTargets.delete(rateTarget);
       if (isSingleton && bgmElCleanup === cleanup) bgmElCleanup = null;
       if (onEnded) onEnded();
-    };
-
-    const startPlay = () => {
-      if (stopped) return;
-      try {
-        audio.currentTime = start > 0 ? start : 0;
-      } catch (_) {}
-      audio.playbackRate = state.rate;
-      audio.preservesPitch = false;
-      const p = audio.play();
-      if (p && p.catch) p.catch(() => {});
     };
 
     if (isSingleton) bgmElCleanup = cleanup;
@@ -470,12 +504,17 @@
     }
     audio.addEventListener('ended', onEndedEv, { once: true });
 
+    // CRITICAL for iOS Safari / WeChat WKWebView:
+    // Call audio.play() SYNCHRONOUSLY inside the user gesture; never defer first play() to loadedmetadata!
     if (audio.readyState >= 1) {
-      startPlay();
-    } else {
-      audio.addEventListener('loadedmetadata', startPlay, { once: true });
-      audio.load();
+      try { audio.currentTime = start > 0 ? start : 0; } catch (_) {}
+    } else if (start > 0) {
+      audio.addEventListener('loadedmetadata', onSeekReady, { once: true });
     }
+    audio.playbackRate = state.rate;
+    audio.preservesPitch = false;
+    const p = audio.play();
+    if (p && p.catch) p.catch(() => {});
 
     return { audio, stop: cleanup };
   }
@@ -1402,14 +1441,18 @@
     dom.danceCard.style.animation = '';
 
     const vid = dom.danceVideo;
-    if (vid.readyState < 1) vid.load();
-    try { vid.currentTime = 0; } catch (_) {}
+    vid.muted = false;
+    vid.volume = 1.0;
+    if (vid.readyState >= 1) {
+      try { vid.currentTime = 0; } catch (_) {}
+    }
     vid.playbackRate = state.rate;
     vid.preservesPitch = false;
 
     danceRateTarget = makeThrottledMediaRateTarget(vid);
     state.activeRateTargets.add(danceRateTarget);
 
+    // Call play() synchronously inside user gesture (do NOT call vid.load() right before play() on iOS!)
     const p = vid.play();
     if (p && p.catch) p.catch(() => {});
 
