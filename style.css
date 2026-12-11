@@ -123,22 +123,25 @@ body.screen-shake {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px 24px 118px;
-  gap: clamp(16px, 4vw, 64px);
+  padding: 14px 24px 186px;
 }
 
-/* Greeting Panel */
+/* Greeting Panel (floats harmoniously on the left on widescreen so tree stays centered above DJ deck!) */
 .greeting-panel {
-  position: relative;
+  position: absolute;
+  left: clamp(36px, 7vw, 130px);
+  top: 44%;
+  transform: translateY(-50%);
   z-index: 20;
-  max-width: 340px;
+  width: max-content;
+  max-width: min(420px, 34vw);
   text-align: left;
   animation: fadeSlideIn 0.9s ease-out both;
 }
 
 @keyframes fadeSlideIn {
-  from { opacity: 0; transform: translateY(18px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(calc(-50% + 18px)); }
+  to { opacity: 1; transform: translateY(-50%); }
 }
 
 .greeting-decor-row {
@@ -174,11 +177,13 @@ body.screen-shake {
 
 .greeting-title {
   font-family: Georgia, "Times New Roman", "Songti SC", serif;
-  font-size: clamp(44px, 5.2vw, 72px);
+  font-size: clamp(42px, 4.4vw, 68px);
   font-weight: 700;
   font-style: italic;
-  line-height: 1.08;
-  letter-spacing: 1px;
+  line-height: 1.1;
+  letter-spacing: 0.5px;
+  padding: 2px 18px 4px 2px;
+  white-space: nowrap;
   background: linear-gradient(180deg, #fff9e3 0%, #f7d377 45%, #c58927 100%);
   -webkit-background-clip: text;
   background-clip: text;
@@ -228,15 +233,17 @@ body.screen-shake {
 
 .greeting-hint {
   font-size: 13px;
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--text-muted);
+  max-width: 300px;
 }
 
-/* Tree Container */
+/* Tree Container — perfectly proportioned & centered above the DJ turntable */
 .tree-container {
   position: relative;
-  width: min(560px, 92vw);
-  height: min(670px, 76vh);
+  height: min(69vh, 710px);
+  width: calc(min(69vh, 710px) * 0.84);
+  max-width: 92vw;
   flex-shrink: 0;
   cursor: grab;
   touch-action: none;
@@ -455,6 +462,7 @@ body.disco-mode .naiwa-node.apex-node.idle {
   left: 50%;
   bottom: -4.5%;
   transform: translateX(-50%);
+  width: 92%;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -494,11 +502,11 @@ body.disco-mode .naiwa-node.apex-node.idle {
   animation: giftPopBounce 0.52s cubic-bezier(0.2, 1.7, 0.4, 1);
 }
 
-.gift-s1 { width: 78px; transform: rotate(-3deg); }
-.gift-s2 { width: 62px; transform: rotate(2deg); }
-.gift-s3 { width: 68px; transform: translateY(4px) rotate(-4deg); z-index: 3; }
-.gift-s4 { width: 64px; transform: rotate(3deg); }
-.gift-s5 { width: 68px; transform: rotate(-2deg); }
+.gift-s1 { width: clamp(64px, 14%, 92px); transform: rotate(-3deg); }
+.gift-s2 { width: clamp(54px, 11.5%, 74px); transform: rotate(2deg); }
+.gift-s3 { width: clamp(58px, 12.5%, 80px); transform: translateY(4px) rotate(-4deg); z-index: 3; }
+.gift-s4 { width: clamp(55px, 11.8%, 76px); transform: rotate(3deg); }
+.gift-s5 { width: clamp(58px, 12.5%, 80px); transform: rotate(-2deg); }
 
 @keyframes giftPopBounce {
   0%   { transform: scale(1, 1); }
@@ -1190,17 +1198,22 @@ body.disco-mode .dj-tonearm {
   flex-wrap: wrap;
 }
 
-/* Responsive Mobile Layout */
-@media (max-width: 860px) {
+/* Responsive Tablet & Mobile Layout */
+@media (max-width: 1120px) {
   .stage {
     flex-direction: column;
     justify-content: flex-start;
-    padding: 54px 12px 156px;
+    padding: 50px 12px 152px;
     gap: 6px;
   }
   .greeting-panel {
+    position: relative;
+    left: auto;
+    top: auto;
+    transform: none;
     text-align: center;
     max-width: 100%;
+    animation: none;
   }
   .greeting-decor-row {
     justify-content: center;
@@ -1213,20 +1226,17 @@ body.disco-mode .dj-tonearm {
     display: none;
   }
   .greeting-title {
-    font-size: 36px;
+    font-size: clamp(32px, 6vw, 44px);
+    padding: 0 10px;
     margin-bottom: 4px;
   }
   .greeting-title br {
     display: none;
   }
-  .greeting-to-wrap {
-    justify-content: center;
-    font-size: 20px;
-    margin-bottom: 4px;
-  }
   .tree-container {
-    width: min(420px, 94vw);
-    height: min(500px, 58vh);
+    height: min(62vh, 540px);
+    width: calc(min(62vh, 540px) * 0.84);
+    max-width: 94vw;
   }
   .dj-deck {
     gap: 12px;
