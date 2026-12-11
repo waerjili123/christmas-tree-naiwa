@@ -234,7 +234,7 @@
         SPRITES.niulai[0], SPRITES.niulai[1], SPRITES.niulai[2],
         SPRITES.daishu[0], SPRITES.daishu[1], SPRITES.daishu[2],
         'assets/sprites/daishu_closeup.webp',
-        'assets/sprites/thanos_family.webp',
+        'assets/sprites/thanos_family.webp?v=2',
         'assets/sprites/dance_poster.webp',
       ];
       popupImgs.forEach((url) => {
