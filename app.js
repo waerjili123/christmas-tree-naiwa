@@ -242,12 +242,23 @@
 
   // Unlock AudioContext & eagerly decode prefetched SFX on first user interaction
   let audioUnlocked = false;
-  function unlockAudioOnGesture() {
+  function unlockAudioOnGesture(e) {
     if (audioUnlocked) return;
     audioUnlocked = true;
     const ctx = getAudioCtx();
     if (ctx) {
       HOT_SFX_KEYS.forEach((k) => decodeHotSfx(MEDIA[k]));
+      const clickedBgmToggle = e && e.target && e.target.closest && e.target.closest('#bgmBtn');
+      if (clickedBgmToggle) return;
+      if (ctx.state === 'suspended') {
+        ctx.resume().then(() => {
+          if (state.bgmPlaying && !musicBoxLoopRunning) {
+            startMusicBoxLoop();
+          }
+        }).catch(() => {});
+      } else if (state.bgmPlaying && !musicBoxLoopRunning) {
+        startMusicBoxLoop();
+      }
     }
   }
   window.addEventListener('pointerdown', unlockAudioOnGesture, { capture: true, passive: true });
@@ -381,6 +392,8 @@
 
   // Gentle Web Audio API Music Box 《Jingle Bells》
   let bgmInterval = null;
+  let musicBoxLoopRunning = false;
+  let musicBoxNoteIdx = 0;
   const JINGLE_NOTES = [
     [659.25, 1], [659.25, 1], [659.25, 2],
     [659.25, 1], [659.25, 1], [659.25, 2],
@@ -390,27 +403,62 @@
     [659.25, 1], [587.33, 1], [587.33, 1], [659.25, 1], [587.33, 2], [783.99, 2],
   ];
 
-  function toggleBgm() {
-    if (state.bgmPlaying) {
-      state.bgmPlaying = false;
-      clearTimeout(bgmInterval);
-      dom.bgmBtn.textContent = '🎵 八音盒: 关';
-      return;
-    }
-    getAudioCtx();
-    stopGiftBgm();
-    state.bgmPlaying = true;
-    dom.bgmBtn.textContent = '🎵 八音盒: 开';
+  function startMusicBoxLoop() {
+    if (!state.bgmPlaying || musicBoxLoopRunning) return;
+    const ctx = getAudioCtx();
+    if (!ctx || ctx.state !== 'running') return;
+    musicBoxLoopRunning = true;
 
-    let idx = 0;
     const step = () => {
-      if (!state.bgmPlaying) return;
-      const [freq, beats] = JINGLE_NOTES[idx % JINGLE_NOTES.length];
-      idx++;
+      if (!state.bgmPlaying) {
+        musicBoxLoopRunning = false;
+        return;
+      }
+      const [freq, beats] = JINGLE_NOTES[musicBoxNoteIdx % JINGLE_NOTES.length];
+      musicBoxNoteIdx++;
       playMusicBoxTone(freq, (beats * 0.28) / state.rate);
       bgmInterval = setTimeout(step, (beats * 310) / state.rate);
     };
     step();
+  }
+
+  function enableDefaultBgm() {
+    state.bgmPlaying = true;
+    dom.bgmBtn.textContent = '🎵 八音盒: 开';
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    if (ctx.state === 'running') {
+      startMusicBoxLoop();
+    } else {
+      ctx.resume().then(() => {
+        if (state.bgmPlaying && !musicBoxLoopRunning) {
+          startMusicBoxLoop();
+        }
+      }).catch(() => {});
+    }
+  }
+
+  function toggleBgm() {
+    if (state.bgmPlaying) {
+      state.bgmPlaying = false;
+      musicBoxLoopRunning = false;
+      clearTimeout(bgmInterval);
+      dom.bgmBtn.textContent = '🎵 八音盒: 关';
+      return;
+    }
+    const ctx = getAudioCtx();
+    stopGiftBgm();
+    state.bgmPlaying = true;
+    dom.bgmBtn.textContent = '🎵 八音盒: 开';
+    if (ctx && ctx.state === 'running') {
+      startMusicBoxLoop();
+    } else if (ctx) {
+      ctx.resume().then(() => {
+        if (state.bgmPlaying && !musicBoxLoopRunning) {
+          startMusicBoxLoop();
+        }
+      }).catch(() => {});
+    }
   }
 
   function playMusicBoxTone(freq, dur) {
@@ -1677,6 +1725,7 @@
   initDjTurntable();
   initTreeOrbitRotation();
   bindEvents();
+  enableDefaultBgm();
   prefetchHotSfx();
   startMasterLoop();
 })();
