@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>Merry Christmas · 奶蛙高定抽象圣诞树</title>
-  <link rel="stylesheet" href="style.css?v=9" />
+  <link rel="stylesheet" href="style.css?v=10" />
 </head>
 <body>
   <!-- Background starry gold canvas -->
@@ -24,7 +24,7 @@
     <!-- Elegant Gold Greeting -->
     <header class="greeting-panel">
       <div class="greeting-decor-row">
-        <img class="greeting-bell" src="assets/sprites/decor_bow_bell.png" alt="圣诞铃铛蝴蝶结" />
+        <img class="greeting-bell" src="assets/sprites/decor_bow_bell.webp" alt="圣诞铃铛蝴蝶结" decoding="async" />
       </div>
       <h1 class="greeting-title">Merry <br />Christmas</h1>
     </header>
@@ -52,19 +52,19 @@
       <!-- Illustrated Mystery Gift Boxes at the Base -->
       <div id="giftRow" class="gift-row" aria-label="神秘圣诞礼盒盲盒">
         <button class="lux-gift gift-img-btn gift-s1" data-gift="0" title="点击随机拆开一个抽象圣诞事件">
-          <img src="assets/sprites/gift_green_stack.png" alt="圣诞礼盒" draggable="false" />
+          <img src="assets/sprites/gift_green_stack.webp" alt="圣诞礼盒" draggable="false" decoding="async" />
         </button>
         <button class="lux-gift gift-img-btn gift-s2" data-gift="1" title="点击随机拆开一个抽象圣诞事件">
-          <img src="assets/sprites/gift_red_gold.png" alt="圣诞礼盒" draggable="false" />
+          <img src="assets/sprites/gift_red_gold.webp" alt="圣诞礼盒" draggable="false" decoding="async" />
         </button>
         <button class="lux-gift gift-img-btn gift-s3" data-gift="2" title="点击随机拆开一个抽象圣诞事件">
-          <img src="assets/sprites/gift_red_holly.png" alt="圣诞礼盒" draggable="false" />
+          <img src="assets/sprites/gift_red_holly.webp" alt="圣诞礼盒" draggable="false" decoding="async" />
         </button>
         <button class="lux-gift gift-img-btn gift-s4" data-gift="3" title="点击随机拆开一个抽象圣诞事件">
-          <img src="assets/sprites/gift_red_green.png" alt="圣诞礼盒" draggable="false" />
+          <img src="assets/sprites/gift_red_green.webp" alt="圣诞礼盒" draggable="false" decoding="async" />
         </button>
         <button class="lux-gift gift-img-btn gift-s5" data-gift="4" title="点击随机拆开一个抽象圣诞事件">
-          <img src="assets/sprites/gift_teal_round.png" alt="圣诞礼盒" draggable="false" />
+          <img src="assets/sprites/gift_teal_round.webp" alt="圣诞礼盒" draggable="false" decoding="async" />
         </button>
       </div>
 
@@ -76,13 +76,13 @@
   <!-- Niulai Dramatic Event Overlay -->
   <div id="niulaiOverlay" class="niulai-overlay hidden" aria-hidden="true">
     <div class="niulai-ring"></div>
-    <img id="niulaiSprite" class="niulai-sprite" src="assets/sprites/niulai_front.png" alt="牛来" />
+    <img id="niulaiSprite" class="niulai-sprite" src="assets/sprites/niulai_front.webp" alt="牛来" loading="lazy" decoding="async" />
     <div id="niulaiText" class="niulai-text">妈——妈————</div>
   </div>
 
   <!-- Daishu Peek-a-boo Popup -->
   <div id="daishuPopup" class="daishu-popup hidden" aria-live="polite">
-    <img class="daishu-face" src="assets/sprites/daishu_closeup.png" alt="胆子肥嘟嘟袋鼠" />
+    <img class="daishu-face" src="assets/sprites/daishu_closeup.webp" alt="胆子肥嘟嘟袋鼠" loading="lazy" decoding="async" />
     <div class="daishu-bubble">
       <div class="daishu-quote">「你的胆子真是肥嘟嘟的！」</div>
       <div id="daishuFortune" class="daishu-fortune">圣诞签：今年一定不熬夜（才怪）</div>
@@ -93,7 +93,7 @@
   <div id="thanosCard" class="thanos-card hidden" aria-live="polite">
     <button id="closeThanosBtn" class="thanos-close" title="收起全家福">✕</button>
     <div class="thanos-frame">
-      <img src="assets/sprites/thanos_family.jpg" alt="灭霸全家福" />
+      <img src="assets/sprites/thanos_family.webp" alt="灭霸全家福" loading="lazy" decoding="async" />
     </div>
     <div class="thanos-caption">🟣 灭霸的爸爸是灭建国 · 灭霸全家福给您拜早年！</div>
   </div>
@@ -102,7 +102,7 @@
   <div id="danceCard" class="dance-card hidden" aria-live="polite">
     <button id="closeDanceBtn" class="thanos-close" title="收起舞蹈秀">✕</button>
     <div class="dance-frame">
-      <video id="danceVideo" src="assets/media/dance_shanshenbu.mp4" playsinline preload="metadata"></video>
+      <video id="danceVideo" src="assets/media/dance_shanshenbu.mp4" playsinline preload="none"></video>
     </div>
   </div>
 
@@ -135,7 +135,7 @@
         <div class="disc-sheen"></div>
         <div class="disc-marker"></div>
         <button id="discCenterBtn" class="disc-label" title="点击切换鬼畜蹦迪模式">
-          <img src="assets/sprites/naiwa_peace.png" alt="DJ奶蛙" />
+          <img src="assets/sprites/naiwa_peace.webp" alt="DJ奶蛙" decoding="async" />
           <span id="discModeBadge" class="disc-badge">PLAY</span>
         </button>
       </div>
@@ -155,6 +155,6 @@
     </div>
   </section>
 
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

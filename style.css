@@ -331,11 +331,17 @@ body.disco-mode .apex-star {
 
 .naiwa-node {
   position: absolute;
-  transform: translate(-50%, -50%);
+  left: 0;
+  top: 0;
   cursor: pointer;
   transform-origin: 50% 82%;
-  transition: filter 0.18s ease;
-  will-change: transform, left, top;
+  contain: layout style;
+}
+
+.naiwa-body {
+  display: block;
+  width: 100%;
+  transform-origin: 50% 82%;
 }
 
 .naiwa-node img {
@@ -343,90 +349,96 @@ body.disco-mode .apex-star {
   width: 100%;
   height: auto;
   pointer-events: none;
-  filter: brightness(var(--orbit-bright, 1)) drop-shadow(0 8px 14px rgba(0, 0, 0, 0.65)) drop-shadow(0 0 12px rgba(255, 223, 130, 0.28));
+  filter: brightness(var(--orbit-bright, 1));
   transition: transform 0.16s ease;
 }
 
 .naiwa-node:hover img {
-  filter: brightness(1.08) drop-shadow(0 8px 16px rgba(0, 0, 0, 0.7)) drop-shadow(0 0 22px rgba(255, 232, 145, 0.85));
+  filter: brightness(1.08) drop-shadow(0 0 18px rgba(255, 232, 145, 0.85));
 }
 
 .naiwa-node.flipped img {
   transform: scaleX(-1);
 }
 
-/* Gentle idle breathing (multiplied with 3D orbital scale) */
-.naiwa-node.idle {
+/* Gentle idle breathing (orthogonal to parent GPU 3D orbital transform) */
+.naiwa-node.idle .naiwa-body {
   animation: naiwaIdle var(--idle-dur, 3.4s) ease-in-out var(--idle-delay, 0s) infinite alternate;
 }
 
 @keyframes naiwaIdle {
-  from { transform: translate(-50%, -50%) scale(var(--orbit-scale, 1)) rotate(var(--base-rot, 0deg)) scale(1, 1); }
-  to { transform: translate(-50%, -50%) scale(var(--orbit-scale, 1)) rotate(calc(var(--base-rot, 0deg) + 2deg)) scale(1.025, 0.98); }
+  from { transform: rotate(var(--base-rot, 0deg)) scale(1, 1); }
+  to { transform: rotate(calc(var(--base-rot, 0deg) + 2deg)) scale(1.025, 0.98); }
 }
 
 /* Belly Laughing Animation (bend forward & throw head back!) */
 .naiwa-node.laughing {
   z-index: 45 !important;
+}
+
+.naiwa-node.laughing .naiwa-body {
   animation: bellyLaugh calc(0.46s / var(--rate, 1)) ease-in-out infinite !important;
 }
 
 .naiwa-node.laughing img {
-  filter: drop-shadow(0 0 24px rgba(255, 235, 110, 0.95)) saturate(1.25);
+  filter: drop-shadow(0 0 22px rgba(255, 235, 110, 0.95)) saturate(1.25);
 }
 
 @keyframes bellyLaugh {
-  0%   { transform: translate(-50%, -50%) rotate(0deg) scale(1, 1); }
-  22%  { transform: translate(-50%, -44%) rotate(-15deg) scale(1.16, 0.82); }
-  45%  { transform: translate(-50%, -56%) rotate(13deg) scale(0.9, 1.15); }
-  70%  { transform: translate(-50%, -43%) rotate(-13deg) scale(1.15, 0.84); }
-  100% { transform: translate(-50%, -50%) rotate(0deg) scale(1, 1); }
+  0%   { transform: translateY(0) rotate(0deg) scale(1, 1); }
+  22%  { transform: translateY(6%) rotate(-15deg) scale(1.16, 0.82); }
+  45%  { transform: translateY(-6%) rotate(13deg) scale(0.9, 1.15); }
+  70%  { transform: translateY(7%) rotate(-13deg) scale(1.15, 0.84); }
+  100% { transform: translateY(0) rotate(0deg) scale(1, 1); }
 }
 
 /* Taichi Freeze Pose (after laughing!) */
 .naiwa-node.taichi-pose {
   z-index: 46 !important;
+}
+
+.naiwa-node.taichi-pose .naiwa-body {
   animation: taichiSnap 0.32s cubic-bezier(0.2, 1.5, 0.4, 1) forwards !important;
 }
 
 .naiwa-node.taichi-pose img {
-  filter: drop-shadow(0 0 28px rgba(255, 245, 180, 1)) contrast(1.08);
+  filter: drop-shadow(0 0 24px rgba(255, 245, 180, 1)) contrast(1.08);
 }
 
 @keyframes taichiSnap {
-  0%   { transform: translate(-50%, -50%) scale(1.38, 0.72); }
-  60%  { transform: translate(-50%, -52%) scale(0.96, 1.06); }
-  100% { transform: translate(-50%, -50%) scale(1.12, 1.12); }
+  0%   { transform: scale(1.38, 0.72); }
+  60%  { transform: translateY(-2%) scale(0.96, 1.06); }
+  100% { transform: scale(1.12, 1.12); }
 }
 
 /* Trembling in fear when Niulai approaches */
-.naiwa-node.scared {
+.naiwa-node.scared .naiwa-body {
   animation: scaredTremble 0.08s linear infinite !important;
 }
 
 @keyframes scaredTremble {
-  0%   { transform: translate(calc(-50% - 4px), -50%) rotate(-3deg); }
-  50%  { transform: translate(calc(-50% + 4px), -50%) rotate(3deg); }
-  100% { transform: translate(calc(-50% - 4px), -50%) rotate(-3deg); }
+  0%   { transform: translateX(-4px) rotate(-3deg); }
+  50%  { transform: translateX(4px) rotate(3deg); }
+  100% { transform: translateX(-4px) rotate(-3deg); }
 }
 
 /* Disco Mode Bobbing */
-body.disco-mode .naiwa-node.idle {
+body.disco-mode .naiwa-node.idle .naiwa-body {
   animation: discoBob calc(0.36s / var(--rate, 1)) ease-in-out var(--idle-delay, 0s) infinite alternate;
 }
 
 @keyframes discoBob {
-  0%   { transform: translate(-50%, -50%) rotate(-10deg) scale(1.08, 0.9); }
-  100% { transform: translate(-50%, -58%) rotate(10deg) scale(0.94, 1.12); }
+  0%   { transform: rotate(-10deg) scale(1.08, 0.9); }
+  100% { transform: translateY(-8%) rotate(10deg) scale(0.94, 1.12); }
 }
 
-body.disco-mode .naiwa-node.apex-node.idle {
+body.disco-mode .naiwa-node.apex-node.idle .naiwa-body {
   animation: apexWindmill calc(1.2s / var(--rate, 1)) linear infinite;
 }
 
 @keyframes apexWindmill {
-  from { transform: translate(-50%, -50%) rotate(0deg) scale(1.1); }
-  to   { transform: translate(-50%, -50%) rotate(360deg) scale(1.1); }
+  from { transform: rotate(0deg) scale(1.1); }
+  to   { transform: rotate(360deg) scale(1.1); }
 }
 
 /* Floating Laugh Text Particle */

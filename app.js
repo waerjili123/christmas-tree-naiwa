@@ -2,40 +2,42 @@
   'use strict';
 
   /* =========================================================
-   * 1. Assets & Configuration
+   * 1. Assets & Configuration (2x Retina WebP + Lossless M4A)
    * =======================================================*/
   const SPRITES = {
-    yoga: 'assets/sprites/naiwa_yoga.png',
-    stand: 'assets/sprites/naiwa_stand.png',
-    taichi: 'assets/sprites/naiwa_taichi.png',
-    santaCos: 'assets/sprites/naiwa_santa_cos.png',
-    base: 'assets/sprites/naiwa_base.png',
-    stretch: 'assets/sprites/naiwa_stretch.png',
-    peace: 'assets/sprites/naiwa_peace.png',
-    lie: 'assets/sprites/naiwa_lie.png',
+    yoga: 'assets/sprites/naiwa_yoga.webp',
+    stand: 'assets/sprites/naiwa_stand.webp',
+    taichi: 'assets/sprites/naiwa_taichi.webp',
+    santaCos: 'assets/sprites/naiwa_santa_cos.webp',
+    base: 'assets/sprites/naiwa_base.webp',
+    stretch: 'assets/sprites/naiwa_stretch.webp',
+    peace: 'assets/sprites/naiwa_peace.webp',
     niulai: [
-      'assets/sprites/niulai_front.png',
-      'assets/sprites/niulai_side.png',
-      'assets/sprites/niulai_back.png',
-      'assets/sprites/niulai_side.png', // flipped in JS
+      'assets/sprites/niulai_front.webp',
+      'assets/sprites/niulai_side.webp',
+      'assets/sprites/niulai_back.webp',
+      'assets/sprites/niulai_side.webp', // flipped in JS
     ],
     daishu: [
-      'assets/sprites/daishu_front.png',
-      'assets/sprites/daishu_side.png',
-      'assets/sprites/daishu_back.png',
-      'assets/sprites/daishu_side.png', // flipped in JS
+      'assets/sprites/daishu_front.webp',
+      'assets/sprites/daishu_side.webp',
+      'assets/sprites/daishu_back.webp',
+      'assets/sprites/daishu_side.webp', // flipped in JS
     ],
   };
 
   const MEDIA = {
-    laugh: 'assets/media/laugh.mp4',
-    niulai: 'assets/media/niulai.mp4',
-    daishu: 'assets/media/daishu.mp4',
-    bgm520: 'assets/media/bgm_520am.mp4',
-    bgmYuai: 'assets/media/bgm_yuai.mp4',
-    bgmThanos: 'assets/media/bgm_thanos.mp4',
-    bgmYemen: 'assets/media/bgm_yemen.mp4',
+    laugh: 'assets/media/laugh.m4a',
+    niulai: 'assets/media/niulai.m4a',
+    daishu: 'assets/media/daishu.m4a',
+    bgm520: 'assets/media/bgm_520am.m4a',
+    bgmYuai: 'assets/media/bgm_yuai.m4a',
+    bgmThanos: 'assets/media/bgm_thanos.m4a',
+    bgmYemen: 'assets/media/bgm_yemen.m4a',
   };
+
+  // Hot SFX keys pre-decoded into Web Audio AudioBuffers (<1ms trigger, 100+ concurrency)
+  const HOT_SFX_KEYS = ['laugh', 'niulai', 'daishu'];
 
   const FORTUNES = [
     '圣诞签：明年一定不熬夜（奶蛙听完已经捧腹大笑了）',
@@ -64,7 +66,7 @@
   const TREE_LAYOUT = (() => {
     const items = [];
     // Tier 0: Apex Yoga Star (central axis)
-    items.push({ x: 50, y: 11.0, w: 12.6, type: 'yoga', flip: false, rot: 0, z: 32, tier: 0, isApex: true, rX: 0, rY: 0, angle0: 0 });
+    items.push({ x: 50, y: 11.0, baseY: 11.0, w: 12.6, type: 'yoga', flip: false, rot: 0, z: 32, tier: 0, isApex: true, rX: 0, rY: 0, angle0: 0 });
 
     const ringSpecs = [
       { tier: 1, y: 21.5, rX: 9.5,  rY: 1.5, w: 14.5, count: 4, types: ['stand', 'peace', 'stretch', 'taichi'], offset: 0.35 },
@@ -101,25 +103,40 @@
   })();
 
   /* =========================================================
-   * 2. State & DOM References
+   * 2. State, Cached Layout Geometry & DOM References
    * =======================================================*/
   const state = {
     rate: 1.0,
     disco: false,
     collapsed: false,
+    physicsSleeping: true,
+    rebuildEpoch: 0,
     niulaiActive: false,
     allLaughActive: false,
     bgmPlaying: false,
     giftBgmHandle: null,
     runawayCount: 0,
     nodes: [],
-    activeAudios: new Set(),
+    // Unified playback-rate targets (AudioBufferSourceNode or HTMLMediaElement)
+    activeRateTargets: new Set(),
     danmakuTimer: null,
     thanosLyricTimer: null,
     treeYaw: 0,
+    lastRenderedYaw: NaN,
     treeYawVel: 0,
     draggingTree: false,
     justDraggedTree: false,
+    orbitDirty: true,
+  };
+
+  // Cached container bounds updated ONLY on resize (zero per-frame getBoundingClientRect)
+  const layoutCache = {
+    vw: window.innerWidth,
+    vh: window.innerHeight,
+    treeW: 500,
+    treeH: 600,
+    treeLeft: 0,
+    treeTop: 0,
   };
 
   const dom = {
@@ -153,52 +170,218 @@
   };
 
   /* =========================================================
-   * 3. Audio Manager (Real MP4 Audio + Web Audio Music Box)
+   * 3. Tiered Audio Engine
+   *    - Hot SFX (129KB total): Web Audio API AudioBuffer (<1ms, 100+ concurrent, iOS-safe)
+   *    - Long BGM: Reusable singleton HTMLAudioElement streaming lossless M4A
+   *    - Music Box: Shared AudioContext oscillator
    * =======================================================*/
-  function playClip(src, { start = 0, end = null, rate = state.rate, volume = 1.0, onEnded = null } = {}) {
-    const audio = new Audio(src);
+  let sharedAudioCtx = null;
+  const rawSfxBuffers = new Map();     // src -> ArrayBuffer
+  const decodedSfxBuffers = new Map(); // src -> AudioBuffer
+  const sfxDecodePromises = new Map(); // src -> Promise<AudioBuffer | null>
+
+  function getAudioCtx() {
+    if (!sharedAudioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) sharedAudioCtx = new AC();
+    }
+    if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().catch(() => {});
+    }
+    return sharedAudioCtx;
+  }
+
+  function decodeHotSfx(src) {
+    if (decodedSfxBuffers.has(src)) return Promise.resolve(decodedSfxBuffers.get(src));
+    if (sfxDecodePromises.has(src)) return sfxDecodePromises.get(src);
+
+    const ctx = getAudioCtx();
+    if (!ctx) return Promise.resolve(null);
+
+    const p = (rawSfxBuffers.has(src)
+      ? Promise.resolve(rawSfxBuffers.get(src).slice(0))
+      : fetch(src).then((r) => r.arrayBuffer()).then((ab) => {
+          rawSfxBuffers.set(src, ab);
+          return ab.slice(0);
+        })
+    )
+      .then((copy) => ctx.decodeAudioData(copy))
+      .then((audioBuf) => {
+        decodedSfxBuffers.set(src, audioBuf);
+        return audioBuf;
+      })
+      .catch(() => null);
+
+    sfxDecodePromises.set(src, p);
+    return p;
+  }
+
+  // Silently prefetch tiny hot SFX (129KB total) when idle; decode on first user gesture
+  function prefetchHotSfx() {
+    const startFetch = () => {
+      HOT_SFX_KEYS.forEach((k) => {
+        const src = MEDIA[k];
+        if (!rawSfxBuffers.has(src)) {
+          fetch(src)
+            .then((r) => (r.ok ? r.arrayBuffer() : null))
+            .then((ab) => {
+              if (!ab) return;
+              rawSfxBuffers.set(src, ab);
+              if (sharedAudioCtx) decodeHotSfx(src);
+            })
+            .catch(() => {});
+        }
+      });
+    };
+    if ('requestIdleCallback' in window) {
+      requestIdleCallback(startFetch, { timeout: 1500 });
+    } else {
+      setTimeout(startFetch, 350);
+    }
+  }
+
+  // Unlock AudioContext & eagerly decode prefetched SFX on first user interaction
+  let audioUnlocked = false;
+  function unlockAudioOnGesture() {
+    if (audioUnlocked) return;
+    audioUnlocked = true;
+    const ctx = getAudioCtx();
+    if (ctx) {
+      HOT_SFX_KEYS.forEach((k) => decodeHotSfx(MEDIA[k]));
+    }
+  }
+  window.addEventListener('pointerdown', unlockAudioOnGesture, { capture: true, passive: true });
+  window.addEventListener('keydown', unlockAudioOnGesture, { capture: true, passive: true });
+
+  // Reusable singleton <audio> for streaming long gift BGMs (zero decoder leaks)
+  const bgmAudioEl = new Audio();
+  bgmAudioEl.preload = 'none';
+  let bgmElCleanup = null;
+
+  function playHotSfx(src, { start = 0, end = null, rate = state.rate, volume = 1.0, onEnded = null } = {}) {
+    const ctx = getAudioCtx();
+    const buf = decodedSfxBuffers.get(src);
+
+    // Fast path: <1ms zero-allocation Web Audio BufferSource
+    if (ctx && buf) {
+      const source = ctx.createBufferSource();
+      source.buffer = buf;
+      source.playbackRate.value = rate; // Web Audio naturally shifts pitch with rate!
+
+      const gain = ctx.createGain();
+      gain.gain.value = Math.min(1, Math.max(0, volume));
+
+      source.connect(gain);
+      gain.connect(ctx.destination);
+
+      const rateTarget = {
+        setRate(r) {
+          try { source.playbackRate.value = r; } catch (_) {}
+        },
+      };
+      state.activeRateTargets.add(rateTarget);
+
+      let stopped = false;
+      const cleanup = () => {
+        if (stopped) return;
+        stopped = true;
+        state.activeRateTargets.delete(rateTarget);
+        try { source.stop(); } catch (_) {}
+        try { source.disconnect(); gain.disconnect(); } catch (_) {}
+        if (onEnded) onEnded();
+      };
+
+      source.onended = cleanup;
+      const offset = Math.max(0, Math.min(start, buf.duration));
+      if (end !== null && end > offset) {
+        source.start(0, offset, Math.min(end - offset, buf.duration - offset));
+      } else {
+        source.start(0, offset);
+      }
+      return { stop: cleanup };
+    }
+
+    // Trigger background decode for subsequent clicks, and fall back to lightweight HTMLAudio immediately
+    if (ctx) decodeHotSfx(src);
+    return playHtmlAudio(new Audio(src), { start, end, rate, volume, onEnded, isSingleton: false });
+  }
+
+  function playHtmlAudio(audio, { src = null, start = 0, end = null, rate = state.rate, volume = 1.0, onEnded = null, isSingleton = false } = {}) {
+    if (isSingleton && bgmElCleanup) {
+      bgmElCleanup();
+      bgmElCleanup = null;
+    }
+
+    if (src && audio.src !== new URL(src, window.location.href).href) {
+      audio.src = src;
+    }
     audio.volume = Math.min(1, Math.max(0, volume));
     audio.playbackRate = rate;
-    audio.preservesPitch = false; // Makes speed changes extra hilarious!
-    state.activeAudios.add(audio);
+    audio.preservesPitch = false;
+
+    const rateTarget = {
+      setRate(r) {
+        try { audio.playbackRate = r; } catch (_) {}
+      },
+    };
+    state.activeRateTargets.add(rateTarget);
 
     let stopped = false;
+    const onTimeUpdate = () => {
+      if (end !== null && audio.currentTime >= end) cleanup();
+    };
+    const onEndedEv = () => cleanup();
+
     const cleanup = () => {
       if (stopped) return;
       stopped = true;
       audio.pause();
-      state.activeAudios.delete(audio);
+      audio.removeEventListener('timeupdate', onTimeUpdate);
+      audio.removeEventListener('ended', onEndedEv);
+      audio.removeEventListener('loadedmetadata', startPlay);
+      state.activeRateTargets.delete(rateTarget);
+      if (isSingleton && bgmElCleanup === cleanup) bgmElCleanup = null;
       if (onEnded) onEnded();
     };
 
     const startPlay = () => {
+      if (stopped) return;
       try {
-        if (start > 0) audio.currentTime = start;
+        audio.currentTime = start > 0 ? start : 0;
       } catch (_) {}
+      audio.playbackRate = state.rate;
+      audio.preservesPitch = false;
       const p = audio.play();
       if (p && p.catch) p.catch(() => {});
     };
+
+    if (isSingleton) bgmElCleanup = cleanup;
+
+    if (end !== null) {
+      audio.addEventListener('timeupdate', onTimeUpdate);
+    }
+    audio.addEventListener('ended', onEndedEv, { once: true });
 
     if (audio.readyState >= 1) {
       startPlay();
     } else {
       audio.addEventListener('loadedmetadata', startPlay, { once: true });
+      audio.load();
     }
 
-    if (end !== null) {
-      audio.addEventListener('timeupdate', () => {
-        if (audio.currentTime >= end) cleanup();
-      });
-    }
-    audio.addEventListener('ended', cleanup, { once: true });
     return { audio, stop: cleanup };
   }
 
+  function playClip(src, opts = {}) {
+    if (src === MEDIA.laugh || src === MEDIA.niulai || src === MEDIA.daishu) {
+      return playHotSfx(src, opts);
+    }
+    return playHtmlAudio(bgmAudioEl, { ...opts, src, isSingleton: true });
+  }
+
   // Gentle Web Audio API Music Box 《Jingle Bells》
-  let musicCtx = null;
   let bgmInterval = null;
   const JINGLE_NOTES = [
-    // [freq Hz, beats]
     [659.25, 1], [659.25, 1], [659.25, 2],
     [659.25, 1], [659.25, 1], [659.25, 2],
     [659.25, 1], [783.99, 1], [523.25, 1.5], [587.33, 0.5], [659.25, 4],
@@ -214,10 +397,7 @@
       dom.bgmBtn.textContent = '🎵 八音盒: 关';
       return;
     }
-    if (!musicCtx) {
-      musicCtx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    if (musicCtx.state === 'suspended') musicCtx.resume();
+    getAudioCtx();
     stopGiftBgm();
     state.bgmPlaying = true;
     dom.bgmBtn.textContent = '🎵 八音盒: 开';
@@ -227,60 +407,69 @@
       if (!state.bgmPlaying) return;
       const [freq, beats] = JINGLE_NOTES[idx % JINGLE_NOTES.length];
       idx++;
-      playMusicBoxTone(freq, beats * 0.28 / state.rate);
+      playMusicBoxTone(freq, (beats * 0.28) / state.rate);
       bgmInterval = setTimeout(step, (beats * 310) / state.rate);
     };
     step();
   }
 
   function playMusicBoxTone(freq, dur) {
-    if (!musicCtx) return;
-    const now = musicCtx.currentTime;
-    const osc = musicCtx.createOscillator();
-    const gain = musicCtx.createGain();
+    const ctx = getAudioCtx();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
     osc.type = state.disco ? 'sawtooth' : 'sine';
     osc.frequency.setValueAtTime(freq, now);
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.exponentialRampToValueAtTime(state.disco ? 0.05 : 0.08, now + 0.015);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + dur + 0.35);
     osc.connect(gain);
-    gain.connect(musicCtx.destination);
+    gain.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + dur + 0.38);
   }
 
   /* =========================================================
-   * 4. Build the Stacked Naiwa Tree
+   * 4. Build the Stacked Naiwa Tree (GPU-Composited Hierarchy)
    * =======================================================*/
   function buildTree() {
+    const frag = document.createDocumentFragment();
     dom.treeNodes.innerHTML = '';
     state.nodes = [];
 
     TREE_LAYOUT.forEach((cfg, idx) => {
       const el = document.createElement('div');
       el.className = 'naiwa-node idle' + (cfg.flip ? ' flipped' : '') + (cfg.isApex ? ' apex-node' : '');
-      el.style.left = `${cfg.x}%`;
-      el.style.top = `${cfg.y}%`;
       el.style.width = `${cfg.w}%`;
       el.style.zIndex = cfg.z;
       el.style.setProperty('--base-rot', `${cfg.rot}deg`);
       el.style.setProperty('--idle-dur', `${(2.8 + (idx % 5) * 0.45).toFixed(2)}s`);
       el.style.setProperty('--idle-delay', `${(-idx * 0.27).toFixed(2)}s`);
 
+      const body = document.createElement('div');
+      body.className = 'naiwa-body';
+
       const img = document.createElement('img');
       img.src = SPRITES[cfg.type];
       img.alt = '奶蛙';
       img.draggable = false;
-      el.appendChild(img);
+      img.decoding = 'async';
+      body.appendChild(img);
+      el.appendChild(body);
 
       const node = {
         idx,
         cfg,
         el,
+        body,
         img,
         origSrc: SPRITES[cfg.type],
         laughTimer: null,
         resetTimer: null,
+        popInterval: null,
+        lastZ: cfg.z,
+        lastBright: '',
         // Physics properties for Kick Collapse
         px: 0, py: 0, vx: 0, vy: 0, rot: 0, vrot: 0,
       };
@@ -289,23 +478,25 @@
         e.stopPropagation();
         if (state.justDraggedTree) return;
         if (state.collapsed) {
-          // Bounce a fallen Naiwa and laugh!
           node.vy = -12 - Math.random() * 6;
           node.vx = (Math.random() - 0.5) * 14;
           node.vrot = (Math.random() - 0.5) * 18;
+          state.physicsSleeping = false;
           triggerSingleLaugh(node, true);
           return;
         }
         triggerSingleLaugh(node, true);
       });
 
-      dom.treeNodes.appendChild(el);
+      frag.appendChild(el);
       state.nodes.push(node);
     });
+
+    dom.treeNodes.appendChild(frag);
   }
 
   /* =========================================================
-   * 5. Signature Move: Belly Laugh -> Snap to Taichi Freeze!
+   * 5. Signature Move: Belly Laugh -> Snap to Santa Cosplay!
    * =======================================================*/
   function spawnLaughPop(x, y, text) {
     const pop = document.createElement('div');
@@ -318,25 +509,34 @@
     setTimeout(() => pop.remove(), 980);
   }
 
-  function triggerSingleLaugh(node, playSound = true, customRate = null) {
-    const rate = customRate || Math.max(0.5, Math.min(2.0, state.rate + (Math.random() - 0.5) * 0.14));
+  function clearNodeTimers(node) {
     clearTimeout(node.laughTimer);
     clearTimeout(node.resetTimer);
+    clearInterval(node.popInterval);
+    node.laughTimer = null;
+    node.resetTimer = null;
+    node.popInterval = null;
+  }
+
+  function triggerSingleLaugh(node, playSound = true, customRate = null) {
+    const rate = customRate || Math.max(0.5, Math.min(2.0, state.rate + (Math.random() - 0.5) * 0.14));
+    clearNodeTimers(node);
 
     // Phase 1: Belly Laugh!
     node.el.classList.remove('idle', 'taichi-pose', 'scared');
     node.el.classList.add('laughing');
     node.el.style.setProperty('--rate', rate);
-    node.img.src = node.cfg.type === 'lie' ? SPRITES.peace : node.origSrc;
+    node.img.src = node.origSrc;
 
     const rect = node.el.getBoundingClientRect();
     spawnLaughPop(rect.left + rect.width / 2, rect.top + 10, '哈哈哈哈哈😂');
 
-    // Laugh burst particles while laughing
+    // Laugh burst particles while laughing (tracked on node to prevent interval leak on rapid clicks)
     const laughDurMs = Math.round(5050 / rate);
-    const popInterval = setInterval(() => {
+    node.popInterval = setInterval(() => {
       if (!node.el.classList.contains('laughing')) {
-        clearInterval(popInterval);
+        clearInterval(node.popInterval);
+        node.popInterval = null;
         return;
       }
       const r = node.el.getBoundingClientRect();
@@ -353,7 +553,8 @@
 
     // Phase 2: SNAP into Santa Cosplay pose right when laugh ends!
     node.laughTimer = setTimeout(() => {
-      clearInterval(popInterval);
+      clearInterval(node.popInterval);
+      node.popInterval = null;
       node.el.classList.remove('laughing');
       node.el.classList.add('taichi-pose');
       node.img.src = SPRITES.santaCos;
@@ -361,14 +562,14 @@
       // Relax back to original pose after holding the freeze
       node.resetTimer = setTimeout(() => {
         node.el.classList.remove('taichi-pose');
-        node.el.classList.add('idle');
+        if (!state.collapsed) node.el.classList.add('idle');
         node.img.src = node.origSrc;
       }, Math.round(3600 / rate));
     }, laughDurMs);
   }
 
   /* =========================================================
-   * 6. Nuclear Button: Full-Tree Contagious Laugh -> All Taichi!
+   * 6. Full-Tree Contagious Laugh -> All Santa Cosplay!
    * =======================================================*/
   function triggerAllTreeLaugh() {
     if (state.collapsed) rebuildTree();
@@ -378,9 +579,7 @@
     const rate = state.rate;
     const laughPhaseMs = Math.round(5050 / rate);
 
-    // Master track plays full laugh + post-laugh BGM
     playClip(MEDIA.laugh, { start: 0, end: 9.2, rate, volume: 1.0 });
-    // Two staggered harmonic choir laughs for pure chaos
     setTimeout(() => {
       playClip(MEDIA.laugh, { start: 0.1, end: 4.9, rate: Math.min(2.0, rate * 1.12), volume: 0.5 });
     }, Math.round(320 / rate));
@@ -390,23 +589,22 @@
 
     spawnDanmaku('⚠️ 警告：奶蛙传染性捧腹大笑已引爆！！');
 
-    // Cascade tier-by-tier from apex (tier 0) to base (tier 6)
     state.nodes.forEach((node) => {
-      clearTimeout(node.laughTimer);
-      clearTimeout(node.resetTimer);
+      clearNodeTimers(node);
       const delay = node.cfg.tier * Math.round(180 / rate);
       setTimeout(() => {
+        if (state.collapsed) return;
         node.el.classList.remove('idle', 'taichi-pose', 'scared');
         node.el.classList.add('laughing');
         node.el.style.setProperty('--rate', rate);
-        const r = node.el.getBoundingClientRect();
         if (Math.random() < 0.45) {
-          spawnLaughPop(r.left + r.width / 2, r.top, '哈哈哈😂');
+          const cx = layoutCache.treeLeft + (node.cfg.x / 100) * layoutCache.treeW;
+          const cy = layoutCache.treeTop + (node.cfg.y / 100) * layoutCache.treeH - 20;
+          spawnLaughPop(cx, cy, '哈哈哈😂');
         }
       }, delay);
     });
 
-    // Synchronized CLIMAX SNAP: Every single Naiwa freezes into iconic pose silently!
     setTimeout(() => {
       document.body.classList.add('screen-shake');
       setTimeout(() => document.body.classList.remove('screen-shake'), 480);
@@ -417,11 +615,10 @@
         node.img.src = SPRITES.santaCos;
       });
 
-      // Hold the iconic freeze, then restore
       setTimeout(() => {
         state.nodes.forEach((node) => {
           node.el.classList.remove('taichi-pose');
-          node.el.classList.add('idle');
+          if (!state.collapsed) node.el.classList.add('idle');
           node.img.src = node.origSrc;
         });
         state.allLaughActive = false;
@@ -439,7 +636,6 @@
     const rate = state.rate;
     playClip(MEDIA.niulai, { start: 0, rate, volume: 1.0 });
 
-    // All Naiwas tremble in fear!
     state.nodes.forEach((n) => {
       n.el.classList.remove('idle', 'laughing', 'taichi-pose');
       n.el.classList.add('scared');
@@ -449,7 +645,6 @@
     dom.niulaiText.textContent = '妈——妈————';
     dom.niulaiSprite.style.transform = 'scale(0.12)';
 
-    // 0s ~ 4.4s: Spin 3-view Niulai while zooming closer
     let frame = 0;
     const startTime = performance.now();
     const approachMs = Math.round(4400 / rate);
@@ -465,7 +660,6 @@
       frame++;
     }, Math.max(70, Math.round(130 / rate)));
 
-    // 4.4s: "牛来！" IMPACT SLAM!
     setTimeout(() => {
       clearInterval(spinTimer);
       dom.niulaiSprite.src = SPRITES.niulai[0];
@@ -477,13 +671,12 @@
       setTimeout(() => document.body.classList.remove('screen-shake'), 520);
       spawnDanmaku('🐮 牛来了！都别笑了，圣诞节要严肃一点！');
 
-      // Exit cleanly
       setTimeout(() => {
         dom.niulaiOverlay.classList.add('hidden');
         dom.niulaiOverlay.classList.remove('impact');
         state.nodes.forEach((n) => {
           n.el.classList.remove('scared');
-          n.el.classList.add('idle');
+          if (!state.collapsed) n.el.classList.add('idle');
         });
         state.niulaiActive = false;
       }, Math.round(2300 / rate));
@@ -494,12 +687,12 @@
    * 8. Daishu Reindeer Flock & Peek-a-boo Popup
    * =======================================================*/
   let daishuHideTimer = null;
+  const activeFlyers = [];
 
   function showDaishuPopup(customText = null) {
     playClip(MEDIA.daishu, { start: 0, rate: state.rate, volume: 1.0 });
     dom.daishuFortune.textContent = customText || FORTUNES[Math.floor(Math.random() * FORTUNES.length)];
     dom.daishuPopup.classList.remove('hidden');
-    // Re-trigger slide animation
     dom.daishuPopup.style.animation = 'none';
     void dom.daishuPopup.offsetWidth;
     dom.daishuPopup.style.animation = '';
@@ -514,56 +707,59 @@
     playClip(MEDIA.daishu, { start: 0, rate: state.rate, volume: 1.0 });
     spawnDanmaku('🦘 圣诞麋鹿请假了，胆子肥嘟嘟袋鼠顶班起飞！');
 
+    const now = performance.now();
     const count = 7;
     for (let i = 0; i < count; i++) {
       const img = document.createElement('img');
       img.className = 'flying-daishu';
       img.src = SPRITES.daishu[0];
+      img.decoding = 'async';
       const topPct = 8 + Math.random() * 68;
       const scale = 0.65 + Math.random() * 0.65;
       const dir = i % 2 === 0 ? 1 : -1;
       img.style.top = `${topPct}vh`;
       dom.flyLayer.appendChild(img);
 
-      const startX = dir === 1 ? -140 : window.innerWidth + 140;
-      const endX = dir === 1 ? window.innerWidth + 160 : -160;
-      const dur = (2800 + Math.random() * 1800) / state.rate;
-      const startTime = performance.now() + i * 160;
+      activeFlyers.push({
+        img,
+        dir,
+        scale,
+        phase: i,
+        startX: dir === 1 ? -140 : layoutCache.vw + 140,
+        endX: dir === 1 ? layoutCache.vw + 160 : -160,
+        dur: (2800 + Math.random() * 1800) / state.rate,
+        startTime: now + i * 160,
+        lastFrame: -1,
+      });
+    }
+  }
 
-      let frame = 0;
-      const spinInt = setInterval(() => {
-        const idx = frame % 4;
-        img.src = SPRITES.daishu[idx];
-        img.dataset.flip = idx === 3 ? '-1' : '1';
-        frame++;
-      }, 150);
-
-      const anim = (now) => {
-        const t = (now - startTime) / dur;
-        if (t < 0) {
-          requestAnimationFrame(anim);
-          return;
-        }
-        if (t >= 1) {
-          clearInterval(spinInt);
-          img.remove();
-          return;
-        }
-        const x = startX + (endX - startX) * t;
-        const yBob = Math.sin(t * Math.PI * 5 + i) * 28;
-        const flip = parseFloat(img.dataset.flip || '1') * dir;
-        img.style.transform = `translate(${x}px, ${yBob}px) scale(${scale * flip}, ${scale})`;
-        requestAnimationFrame(anim);
-      };
-      requestAnimationFrame(anim);
+  function stepFlyers(now) {
+    for (let i = activeFlyers.length - 1; i >= 0; i--) {
+      const f = activeFlyers[i];
+      const elapsed = now - f.startTime;
+      if (elapsed < 0) continue;
+      const t = elapsed / f.dur;
+      if (t >= 1) {
+        f.img.remove();
+        activeFlyers.splice(i, 1);
+        continue;
+      }
+      const frame = Math.floor(elapsed / 150) % 4;
+      if (frame !== f.lastFrame) {
+        f.lastFrame = frame;
+        f.img.src = SPRITES.daishu[frame];
+      }
+      const flip = (frame === 3 ? -1 : 1) * f.dir;
+      const x = f.startX + (f.endX - f.startX) * t;
+      const yBob = Math.sin(t * Math.PI * 5 + f.phase) * 28;
+      f.img.style.transform = `translate3d(${x.toFixed(1)}px, ${yBob.toFixed(1)}px, 0) scale(${(f.scale * flip).toFixed(3)}, ${f.scale.toFixed(3)})`;
     }
   }
 
   /* =========================================================
-   * 9. Kick Tree Physics Collapse & Rebuild
+   * 9. Kick Tree Physics Collapse & Rebuild (dt-normalized + Auto-Sleep)
    * =======================================================*/
-  let physicsRaf = null;
-
   function toggleKickTree() {
     if (!state.collapsed) {
       collapseTree();
@@ -573,7 +769,9 @@
   }
 
   function collapseTree() {
+    state.rebuildEpoch++;
     state.collapsed = true;
+    state.physicsSleeping = false;
     dom.rebuildPill.classList.remove('hidden');
     document.body.classList.add('screen-shake');
     setTimeout(() => document.body.classList.remove('screen-shake'), 480);
@@ -581,77 +779,93 @@
     showDaishuPopup('连圣诞树都敢踹，你的胆子真是肥嘟嘟的！！');
     spawnDanmaku('💥 奶蛙圣诞树倒了快给扶起来！！');
 
-    const box = dom.treeContainer.getBoundingClientRect();
-    const floorY = box.height - 46;
-
     state.nodes.forEach((n) => {
-      clearTimeout(n.laughTimer);
-      clearTimeout(n.resetTimer);
+      clearNodeTimers(n);
+      n.el.style.transition = '';
       n.el.classList.remove('idle', 'laughing', 'taichi-pose', 'scared');
-      n.px = (n.cfg.x / 100) * box.width;
-      n.py = (n.cfg.y / 100) * box.height;
+      n.px = (n.cfg.x / 100) * layoutCache.treeW;
+      n.py = (n.cfg.y / 100) * layoutCache.treeH;
       const spread = (n.cfg.x - 50) * 0.25;
       n.vx = spread + (Math.random() - 0.5) * 14;
       n.vy = -6 - Math.random() * 11;
       n.rot = n.cfg.rot;
       n.vrot = (Math.random() - 0.5) * 16;
     });
+  }
 
-    const stepPhysics = () => {
-      if (!state.collapsed) return;
-      const b = dom.treeContainer.getBoundingClientRect();
-      const leftBound = -b.left + 40;
-      const rightBound = window.innerWidth - b.left - 40;
-      const bottomBound = window.innerHeight - b.top - 110;
+  function stepPhysics(dt) {
+    if (!state.collapsed || state.physicsSleeping) return;
 
-      state.nodes.forEach((n) => {
-        n.vy += 0.62; // gravity
-        n.px += n.vx;
-        n.py += n.vy;
-        n.rot += n.vrot;
+    const step = Math.min(2.2, dt * 60); // 60Hz-normalized step for consistent 60/120/144Hz feel
+    const leftBound = -layoutCache.treeLeft + 40;
+    const rightBound = layoutCache.vw - layoutCache.treeLeft - 40;
+    const bottomBound = layoutCache.vh - layoutCache.treeTop - 110;
 
-        if (n.py > bottomBound) {
-          n.py = bottomBound;
+    let anyMoving = false;
+    for (let i = 0; i < state.nodes.length; i++) {
+      const n = state.nodes[i];
+      n.vy += 0.62 * step;
+      n.px += n.vx * step;
+      n.py += n.vy * step;
+      n.rot += n.vrot * step;
+
+      if (n.py >= bottomBound) {
+        n.py = bottomBound;
+        if (Math.abs(n.vy) > 1.2) {
           n.vy *= -0.52;
-          n.vx *= 0.86;
-          n.vrot *= 0.82;
-          if (Math.abs(n.vy) < 1.2) n.vy = 0;
+        } else {
+          n.vy = 0;
         }
-        if (n.px < leftBound) {
-          n.px = leftBound;
-          n.vx *= -0.65;
-        } else if (n.px > rightBound) {
-          n.px = rightBound;
-          n.vx *= -0.65;
-        }
+        const dampX = Math.pow(0.86, step);
+        const dampR = Math.pow(0.82, step);
+        n.vx *= dampX;
+        n.vrot *= dampR;
+        if (Math.abs(n.vx) < 0.08) n.vx = 0;
+        if (Math.abs(n.vrot) < 0.08) n.vrot = 0;
+      }
 
-        n.el.style.left = `${n.px}px`;
-        n.el.style.top = `${n.py}px`;
-        n.el.style.transform = `translate(-50%, -50%) rotate(${n.rot}deg)`;
-      });
-      physicsRaf = requestAnimationFrame(stepPhysics);
-    };
-    cancelAnimationFrame(physicsRaf);
-    physicsRaf = requestAnimationFrame(stepPhysics);
+      if (n.px < leftBound) {
+        n.px = leftBound;
+        n.vx *= -0.65;
+      } else if (n.px > rightBound) {
+        n.px = rightBound;
+        n.vx *= -0.65;
+      }
+
+      if (n.vx !== 0 || n.vy !== 0 || n.vrot !== 0 || n.py < bottomBound - 0.5) {
+        anyMoving = true;
+      }
+
+      n.el.style.transform = `translate3d(${n.px.toFixed(1)}px, ${n.py.toFixed(1)}px, 0) translate(-50%, -50%) rotate(${n.rot.toFixed(1)}deg)`;
+    }
+
+    if (!anyMoving) {
+      state.physicsSleeping = true;
+    }
   }
 
   function rebuildTree() {
+    const epoch = ++state.rebuildEpoch;
     state.collapsed = false;
-    cancelAnimationFrame(physicsRaf);
+    state.physicsSleeping = true;
     dom.rebuildPill.classList.add('hidden');
     spawnDanmaku('✨ 合体奶蛙圣诞树！奶蛙们嗖嗖嗖飞回岗位！');
 
     state.nodes.forEach((n) => {
-      n.el.style.transition = 'left 0.65s cubic-bezier(0.2, 1.35, 0.4, 1), top 0.65s cubic-bezier(0.2, 1.35, 0.4, 1), transform 0.65s ease';
-      n.el.style.left = `${n.cfg.x}%`;
-      n.el.style.top = `${n.cfg.y}%`;
-      n.el.style.transform = '';
+      n.el.style.transition = 'transform 0.65s cubic-bezier(0.2, 1.35, 0.4, 1)';
       n.img.src = n.origSrc;
-      setTimeout(() => {
+    });
+
+    // Force immediate GPU transform target update to current 3D orbital coordinates
+    updateTreeOrbitNodes(true);
+
+    setTimeout(() => {
+      if (state.rebuildEpoch !== epoch || state.collapsed) return;
+      state.nodes.forEach((n) => {
         n.el.style.transition = '';
         n.el.classList.add('idle');
-      }, 680);
-    });
+      });
+    }, 680);
   }
 
   /* =========================================================
@@ -694,152 +908,173 @@
   }
 
   /* =========================================================
-   * 11. Background Gold Particles + Foreground Glowing Ribbon
+   * 11. Zero-Allocation Canvas Renderer
+   *     - Pre-baked offscreen glow sprite (0 createRadialGradient/frame)
+   *     - Zero shadowBlur multi-stroke glowing spiral ribbon
    * =======================================================*/
-  function initCanvases() {
-    const bgCtx = dom.bgCanvas.getContext('2d');
-    const ribCtx = dom.ribbonCanvas.getContext('2d');
-    let bw = 0, bh = 0, rw = 0, rh = 0;
+  const bgCtx = dom.bgCanvas.getContext('2d');
+  const ribCtx = dom.ribbonCanvas.getContext('2d');
 
-    const particles = Array.from({ length: 95 }, () => ({
-      x: Math.random(),
-      y: Math.random(),
-      r: 0.8 + Math.random() * 2.6,
-      vy: 0.00018 + Math.random() * 0.00045,
-      vx: (Math.random() - 0.5) * 0.0002,
-      alpha: 0.25 + Math.random() * 0.75,
-      phase: Math.random() * Math.PI * 2,
-      isFlake: Math.random() < 0.28,
-    }));
+  // Pre-bake 1 soft gold glow sprite (48x48) used for both dust particles and ribbon orbs
+  const glowSprite = (() => {
+    const c = document.createElement('canvas');
+    c.width = 48;
+    c.height = 48;
+    const gctx = c.getContext('2d');
+    const grad = gctx.createRadialGradient(24, 24, 0, 24, 24, 24);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.28, '#fff6cc');
+    grad.addColorStop(0.58, 'rgba(245, 204, 102, 0.75)');
+    grad.addColorStop(1, 'rgba(245, 204, 102, 0)');
+    gctx.fillStyle = grad;
+    gctx.fillRect(0, 0, 48, 48);
+    return c;
+  })();
 
-    const resize = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      bw = window.innerWidth;
-      bh = window.innerHeight;
-      dom.bgCanvas.width = bw * dpr;
-      dom.bgCanvas.height = bh * dpr;
-      bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const particles = Array.from({ length: 95 }, () => ({
+    x: Math.random(),
+    y: Math.random(),
+    r: 0.8 + Math.random() * 2.6,
+    vy: 0.00018 + Math.random() * 0.00045,
+    vx: (Math.random() - 0.5) * 0.0002,
+    alpha: 0.25 + Math.random() * 0.75,
+    phase: Math.random() * Math.PI * 2,
+    isFlake: Math.random() < 0.28,
+  }));
 
-      const rect = dom.treeContainer.getBoundingClientRect();
-      rw = rect.width;
-      rh = rect.height;
-      dom.ribbonCanvas.width = rw * dpr;
-      dom.ribbonCanvas.height = rh * dpr;
-      ribCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    window.addEventListener('resize', resize);
-    resize();
+  function handleResize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    layoutCache.vw = window.innerWidth;
+    layoutCache.vh = window.innerHeight;
 
-    const draw = (now) => {
-      const t = now * 0.001;
+    dom.bgCanvas.width = Math.round(layoutCache.vw * dpr);
+    dom.bgCanvas.height = Math.round(layoutCache.vh * dpr);
+    bgCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // 1. Background twinkling gold dust & falling gold flakes
-      bgCtx.clearRect(0, 0, bw, bh);
-      for (const p of particles) {
-        p.y += p.vy * (state.disco ? 2.4 : 1);
-        p.x += p.vx + Math.sin(t + p.phase) * 0.00012;
-        if (p.y > 1.04) { p.y = -0.04; p.x = Math.random(); }
-        if (p.x < -0.02) p.x = 1.02;
-        if (p.x > 1.02) p.x = -0.02;
+    const rect = dom.treeContainer.getBoundingClientRect();
+    layoutCache.treeW = rect.width;
+    layoutCache.treeH = rect.height;
+    layoutCache.treeLeft = rect.left;
+    layoutCache.treeTop = rect.top;
 
-        const twinkle = 0.45 + 0.55 * Math.sin(t * 2.6 + p.phase);
-        const px = p.x * bw;
-        const py = p.y * bh;
+    dom.ribbonCanvas.width = Math.round(rect.width * dpr);
+    dom.ribbonCanvas.height = Math.round(rect.height * dpr);
+    ribCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Re-project GPU translate3d coordinates for new container pixel size
+    if (!state.collapsed) {
+      updateTreeOrbitNodes(true);
+    }
+  }
+  window.addEventListener('resize', handleResize);
+
+  function renderCanvases(now, dt) {
+    const t = now * 0.001;
+    const step = Math.min(2.2, dt * 60);
+    const bw = layoutCache.vw;
+    const bh = layoutCache.vh;
+    const rw = layoutCache.treeW;
+    const rh = layoutCache.treeH;
+    const speedMult = (state.disco ? 2.4 : 1) * step;
+
+    // 1. Background twinkling gold dust & falling gold flakes (0 gradient allocs)
+    bgCtx.clearRect(0, 0, bw, bh);
+    bgCtx.fillStyle = '#f8d775';
+
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      p.y += p.vy * speedMult;
+      p.x += (p.vx + Math.sin(t + p.phase) * 0.00012) * step;
+      if (p.y > 1.04) { p.y = -0.04; p.x = Math.random(); }
+      if (p.x < -0.02) p.x = 1.02;
+      if (p.x > 1.02) p.x = -0.02;
+
+      const twinkle = 0.45 + 0.55 * Math.sin(t * 2.6 + p.phase);
+      const px = p.x * bw;
+      const py = p.y * bh;
+      bgCtx.globalAlpha = p.alpha * twinkle;
+
+      if (p.isFlake) {
         bgCtx.save();
-        bgCtx.globalAlpha = p.alpha * twinkle;
-        if (p.isFlake) {
-          bgCtx.translate(px, py);
-          bgCtx.rotate(t * 0.8 + p.phase);
-          bgCtx.fillStyle = '#f8d775';
-          bgCtx.fillRect(-p.r * 1.4, -p.r * 0.6, p.r * 2.8, p.r * 1.2);
-        } else {
-          const grad = bgCtx.createRadialGradient(px, py, 0, px, py, p.r * 2.4);
-          grad.addColorStop(0, '#fffbe6');
-          grad.addColorStop(0.45, '#f5cc66');
-          grad.addColorStop(1, 'rgba(245, 204, 102, 0)');
-          bgCtx.fillStyle = grad;
-          bgCtx.beginPath();
-          bgCtx.arc(px, py, p.r * 2.4, 0, Math.PI * 2);
-          bgCtx.fill();
-        }
+        bgCtx.translate(px, py);
+        bgCtx.rotate(t * 0.8 + p.phase);
+        bgCtx.fillRect(-p.r * 1.4, -p.r * 0.6, p.r * 2.8, p.r * 1.2);
         bgCtx.restore();
+      } else {
+        const size = p.r * 4.8;
+        bgCtx.drawImage(glowSprite, px - size * 0.5, py - size * 0.5, size, size);
       }
+    }
+    bgCtx.globalAlpha = 1;
 
-      // 2. Foreground Glowing Spiral Ribbon (like the reference video!)
-      ribCtx.clearRect(0, 0, rw, rh);
-      if (!state.collapsed && rw > 0 && rh > 0) {
-        ribCtx.save();
-        ribCtx.globalCompositeOperation = 'lighter';
+    // 2. Foreground Glowing Spiral Ribbon (0 shadowBlur, 3-pass additive glow)
+    ribCtx.clearRect(0, 0, rw, rh);
+    if (!state.collapsed && rw > 0 && rh > 0) {
+      ribCtx.save();
+      ribCtx.globalCompositeOperation = 'lighter';
+      ribCtx.lineCap = 'round';
+      ribCtx.lineJoin = 'round';
 
-        const turns = 3.2;
-        const steps = 120;
-        const drawRibbonStroke = (width, color, blur) => {
-          ribCtx.beginPath();
-          let started = false;
-          for (let i = 0; i <= steps; i++) {
-            const u = i / steps; // 0 = apex, 1 = base
-            const angle = u * Math.PI * 2 * turns - t * (state.disco ? 2.6 : 0.7) + state.treeYaw;
-            const depth = Math.sin(angle); // > 0 means front of tree
-            const radiusX = rw * (0.04 + u * 0.40);
-            const x = rw * 0.5 + Math.cos(angle) * radiusX;
-            const y = rh * (0.10 + u * 0.60) + Math.sin(angle) * 9;
+      const turns = 3.2;
+      const steps = 108;
+      const phaseShift = -t * (state.disco ? 2.6 : 0.7) + state.treeYaw;
 
-            if (depth > -0.18) {
-              if (!started) {
-                ribCtx.moveTo(x, y);
-                started = true;
-              } else {
-                ribCtx.lineTo(x, y);
-              }
-            } else {
-              started = false;
-            }
+      // Build path once and stroke 3 additive layers (replaces expensive shadowBlur)
+      ribCtx.beginPath();
+      let started = false;
+      for (let i = 0; i <= steps; i++) {
+        const u = i / steps;
+        const angle = u * Math.PI * 2 * turns + phaseShift;
+        const depth = Math.sin(angle);
+        if (depth > -0.18) {
+          const radiusX = rw * (0.04 + u * 0.40);
+          const x = rw * 0.5 + Math.cos(angle) * radiusX;
+          const y = rh * (0.10 + u * 0.60) + depth * 9;
+          if (!started) {
+            ribCtx.moveTo(x, y);
+            started = true;
+          } else {
+            ribCtx.lineTo(x, y);
           }
-          ribCtx.strokeStyle = color;
-          ribCtx.lineWidth = width;
-          ribCtx.lineCap = 'round';
-          ribCtx.shadowColor = '#ffd86b';
-          ribCtx.shadowBlur = blur;
-          ribCtx.stroke();
-        };
-
-        drawRibbonStroke(10, 'rgba(245, 198, 78, 0.22)', 22);
-        drawRibbonStroke(3.2, 'rgba(255, 245, 200, 0.78)', 12);
-
-        // Moving golden sparkle orbs riding along the ribbon
-        for (let s = 0; s < 10; s++) {
-          const u = ((t * 0.14 + s * 0.1) % 1);
-          const angle = u * Math.PI * 2 * turns - t * (state.disco ? 2.6 : 0.7) + state.treeYaw;
-          if (Math.sin(angle) > -0.15) {
-            const radiusX = rw * (0.04 + u * 0.40);
-            const x = rw * 0.5 + Math.cos(angle) * radiusX;
-            const y = rh * (0.10 + u * 0.60) + Math.sin(angle) * 9;
-            const g = ribCtx.createRadialGradient(x, y, 0, x, y, 10);
-            g.addColorStop(0, '#ffffff');
-            g.addColorStop(0.4, 'rgba(255, 224, 120, 0.9)');
-            g.addColorStop(1, 'rgba(255, 224, 120, 0)');
-            ribCtx.fillStyle = g;
-            ribCtx.beginPath();
-            ribCtx.arc(x, y, 10, 0, Math.PI * 2);
-            ribCtx.fill();
-          }
+        } else {
+          started = false;
         }
-        ribCtx.restore();
       }
 
-      requestAnimationFrame(draw);
-    };
-    requestAnimationFrame(draw);
+      ribCtx.strokeStyle = 'rgba(245, 198, 78, 0.11)';
+      ribCtx.lineWidth = 18;
+      ribCtx.stroke();
+
+      ribCtx.strokeStyle = 'rgba(255, 218, 108, 0.28)';
+      ribCtx.lineWidth = 8.5;
+      ribCtx.stroke();
+
+      ribCtx.strokeStyle = 'rgba(255, 248, 215, 0.85)';
+      ribCtx.lineWidth = 2.8;
+      ribCtx.stroke();
+
+      // Moving golden sparkle orbs riding along the ribbon (using pre-baked glowSprite)
+      for (let s = 0; s < 10; s++) {
+        const u = (t * 0.14 + s * 0.1) % 1;
+        const angle = u * Math.PI * 2 * turns + phaseShift;
+        const depth = Math.sin(angle);
+        if (depth > -0.15) {
+          const radiusX = rw * (0.04 + u * 0.40);
+          const x = rw * 0.5 + Math.cos(angle) * radiusX;
+          const y = rh * (0.10 + u * 0.60) + depth * 9;
+          ribCtx.drawImage(glowSprite, x - 11, y - 11, 22, 22);
+        }
+      }
+      ribCtx.restore();
+    }
   }
 
   /* =========================================================
-   * 12.4 Playful Elusive BGM Close Button (Desktop 10 hovers / Mobile 5 taps)
+   * 12. Playful Elusive BGM Close Button (Desktop 10 hovers / Mobile 5 taps)
    * =======================================================*/
   const bgmDodgeState = {
     giftHoverCount: 0,
     giftTapCount: 0,
-    musicHoverCount: 0,
-    musicTapCount: 0,
   };
 
   function isTouchDevice() {
@@ -859,12 +1094,11 @@
 
     const padX = 20;
     const minY = 66;
-    const maxX = Math.max(padX, window.innerWidth - rect.width - padX);
-    const maxY = Math.max(minY, window.innerHeight - 170);
+    const maxX = Math.max(padX, layoutCache.vw - rect.width - padX);
+    const maxY = Math.max(minY, layoutCache.vh - 170);
 
     let nx = padX + Math.random() * (maxX - padX);
     let ny = minY + Math.random() * (maxY - minY);
-    // Ensure a noticeable jump (>= 110px away from current position)
     for (let attempt = 0; attempt < 12; attempt++) {
       const dist = Math.hypot(nx - rect.left, ny - rect.top);
       if (dist >= 110) break;
@@ -909,6 +1143,13 @@
     '💪 爷们',
   ];
 
+  const SHANSHENBU_LYRICS = [
+    '🕺 闪身步！',
+    '⚽ 浪子踢球！',
+    '🐻 狗熊哆嗦毛！',
+    '🥁 咚咚哐 咚咚哐 咚咚咚咚哐！',
+  ];
+
   function stopThanosLyrics() {
     clearTimeout(state.thanosLyricTimer);
     state.thanosLyricTimer = null;
@@ -929,17 +1170,14 @@
     fire();
   }
 
-  const SHANSHENBU_LYRICS = [
-    '🕺 闪身步！',
-    '⚽ 浪子踢球！',
-    '🐻 狗熊哆嗦毛！',
-    '🥁 咚咚哐 咚咚哐 咚咚咚咚哐！',
-  ];
-
+  let danceRateTarget = null;
   function stopDanceVideo() {
     if (!dom.danceVideo) return;
     dom.danceVideo.pause();
-    state.activeAudios.delete(dom.danceVideo);
+    if (danceRateTarget) {
+      state.activeRateTargets.delete(danceRateTarget);
+      danceRateTarget = null;
+    }
     dom.danceCard.classList.add('hidden');
   }
 
@@ -948,8 +1186,9 @@
     stopDanceVideo();
     dom.thanosCard.classList.add('hidden');
     if (state.giftBgmHandle) {
-      state.giftBgmHandle.stop();
+      const h = state.giftBgmHandle;
       state.giftBgmHandle = null;
+      h.stop();
     }
     bgmDodgeState.giftHoverCount = 0;
     bgmDodgeState.giftTapCount = 0;
@@ -959,7 +1198,6 @@
 
   function playGiftBgm(src, title, danmakuText, { start = 0, end = null } = {}) {
     stopGiftBgm();
-    // Pause synthesized music box so it doesn't clash with the gift song
     if (state.bgmPlaying) {
       toggleBgm();
     }
@@ -974,12 +1212,13 @@
       rate: state.rate,
       volume: 0.9,
       onEnded: () => {
-        stopGiftBgm();
+        if (state.giftBgmHandle) stopGiftBgm();
       },
     });
   }
 
   function triggerThanosFamily() {
+    // Must call playGiftBgm BEFORE revealing #thanosCard (stopGiftBgm hides it!)
     playGiftBgm(
       MEDIA.bgmThanos,
       '灭霸的爸爸是灭建国',
@@ -987,7 +1226,6 @@
       { start: 0.8, end: 34.0 }
     );
     dom.thanosCard.classList.remove('hidden');
-    // Re-trigger entrance animation
     dom.thanosCard.style.animation = 'none';
     void dom.thanosCard.offsetWidth;
     dom.thanosCard.style.animation = '';
@@ -1016,11 +1254,17 @@
     vid.currentTime = 0;
     vid.playbackRate = state.rate;
     vid.preservesPitch = false;
-    state.activeAudios.add(vid);
+
+    danceRateTarget = {
+      setRate(r) {
+        try { vid.playbackRate = r; } catch (_) {}
+      },
+    };
+    state.activeRateTargets.add(danceRateTarget);
+
     const p = vid.play();
     if (p && p.catch) p.catch(() => {});
 
-    // Hook into giftBgmHandle so the elusive BGM close button & lyrics work identically!
     state.giftBgmHandle = {
       stop: () => stopDanceVideo(),
     };
@@ -1054,55 +1298,49 @@
     return giftBag.pop();
   }
 
+  /* =========================================================
+   * 13. DJ Turntable (Zero pointermove Reflow, Continuous Float Rate)
+   * =======================================================*/
+  const djState = {
+    discAngle: 0,
+    currentDegPerSec: 16,
+    dragging: false,
+    cx: 0,
+    cy: 0,
+    lastPointerAngle: 0,
+    dragAccumAbs: 0,
+    scratchToggledThisDrag: false,
+    lastMoveTime: 0,
+  };
+
   function updateSpeed(newRate) {
     // Keep full continuous floating-point precision so small pointermove deltas never quantize/stick!
     state.rate = Math.max(0.5, Math.min(2.0, newRate));
     dom.speedVal.textContent = `${state.rate.toFixed(2)}x`;
-    state.activeAudios.forEach((a) => {
-      try { a.playbackRate = state.rate; } catch (_) {}
-    });
+    state.activeRateTargets.forEach((t) => t.setRate(state.rate));
 
-    // Update SVG LED ring arc smoothly (270 deg span = 297px of 396px circumference)
     const norm = (state.rate - 0.5) / 1.5;
     const arcLen = 18 + norm * 279;
     dom.ledArc.style.strokeDasharray = `${arcLen.toFixed(1)} 396`;
   }
 
-  function initDjTurntable() {
-    let discAngle = 0;
-    let currentDegPerSec = 16;
-    let dragging = false;
-    let lastPointerAngle = 0;
-    let dragAccumAbs = 0;
-    let scratchToggledThisDrag = false;
-    let lastFrameTime = performance.now();
-    let lastMoveTime = performance.now();
+  function stepDjTurntable(dt) {
+    if (!djState.dragging) {
+      const targetDegPerSec = state.disco
+        ? (170 * state.rate)
+        : ((state.bgmPlaying || state.giftBgmHandle) ? 62 * state.rate : 18 * state.rate);
+      djState.currentDegPerSec += (targetDegPerSec - djState.currentDegPerSec) * Math.min(1, dt * 4.5);
+      djState.discAngle = (djState.discAngle + djState.currentDegPerSec * dt) % 360;
+      dom.djDisc.style.transform = `rotate(${djState.discAngle.toFixed(2)}deg)`;
+    }
+  }
 
+  function initDjTurntable() {
     updateSpeed(1.0);
 
-    // Buttery 60/120fps vinyl platter rotation with smooth velocity lerping & inertia
-    const spinLoop = (now) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
-      lastFrameTime = now;
-      if (!dragging) {
-        const targetDegPerSec = state.disco
-          ? (170 * state.rate)
-          : ((state.bgmPlaying || state.giftBgmHandle) ? 62 * state.rate : 18 * state.rate);
-        // Smooth exponential ease from throw inertia into target turntable speed
-        currentDegPerSec += (targetDegPerSec - currentDegPerSec) * Math.min(1, dt * 4.5);
-        discAngle = (discAngle + currentDegPerSec * dt) % 360;
-        dom.djDisc.style.transform = `rotate(${discAngle.toFixed(2)}deg)`;
-      }
-      requestAnimationFrame(spinLoop);
-    };
-    requestAnimationFrame(spinLoop);
-
-    const getPointerPolar = (e) => {
-      const r = dom.djDisc.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const dx = e.clientX - cx;
-      const dy = e.clientY - cy;
+    const getPointerPolarCached = (e) => {
+      const dx = e.clientX - djState.cx;
+      const dy = e.clientY - djState.cy;
       return {
         angle: Math.atan2(dy, dx) * (180 / Math.PI),
         dist: Math.hypot(dx, dy),
@@ -1110,48 +1348,46 @@
     };
 
     dom.djDisc.addEventListener('pointerdown', (e) => {
-      // Let center button click pass through cleanly without starting drag
       if (e.target.closest('#discCenterBtn')) return;
-      dragging = true;
-      dragAccumAbs = 0;
-      scratchToggledThisDrag = false;
-      lastPointerAngle = getPointerPolar(e).angle;
-      lastMoveTime = performance.now();
+      const r = dom.djDisc.getBoundingClientRect();
+      djState.cx = r.left + r.width / 2;
+      djState.cy = r.top + r.height / 2;
+      djState.dragging = true;
+      djState.dragAccumAbs = 0;
+      djState.scratchToggledThisDrag = false;
+      djState.lastPointerAngle = getPointerPolarCached(e).angle;
+      djState.lastMoveTime = performance.now();
       try { dom.djDisc.setPointerCapture(e.pointerId); } catch (_) {}
     });
 
     dom.djDisc.addEventListener('pointermove', (e) => {
-      if (!dragging) return;
-      const { angle: curAngle, dist } = getPointerPolar(e);
-      // Avoid atan2 angle-jump jitter when pointer passes right through the dead center
+      if (!djState.dragging) return;
+      const { angle: curAngle, dist } = getPointerPolarCached(e);
       if (dist < 10) {
-        lastPointerAngle = curAngle;
+        djState.lastPointerAngle = curAngle;
         return;
       }
 
-      let delta = curAngle - lastPointerAngle;
+      let delta = curAngle - djState.lastPointerAngle;
       if (delta > 180) delta -= 360;
       if (delta < -180) delta += 360;
-      lastPointerAngle = curAngle;
+      djState.lastPointerAngle = curAngle;
 
       const now = performance.now();
-      const moveDt = Math.max(0.008, (now - lastMoveTime) / 1000);
-      lastMoveTime = now;
+      const moveDt = Math.max(0.008, (now - djState.lastMoveTime) / 1000);
+      djState.lastMoveTime = now;
 
-      // Track smooth inertial throw velocity
       const instVel = Math.max(-900, Math.min(900, delta / moveDt));
-      currentDegPerSec = currentDegPerSec * 0.65 + instVel * 0.35;
+      djState.currentDegPerSec = djState.currentDegPerSec * 0.65 + instVel * 0.35;
 
-      discAngle = (discAngle + delta) % 360;
-      dom.djDisc.style.transform = `rotate(${discAngle.toFixed(2)}deg)`;
+      djState.discAngle = (djState.discAngle + delta) % 360;
+      dom.djDisc.style.transform = `rotate(${djState.discAngle.toFixed(2)}deg)`;
 
-      // Continuous, zero-deadband speed adjustment (clockwise = faster, counter-clockwise = slower)
       updateSpeed(state.rate + delta * 0.005);
 
-      // Scratching / turning the disc briskly (> 120 deg) toggles Disco mode automatically!
-      dragAccumAbs += Math.abs(delta);
-      if (!scratchToggledThisDrag && dragAccumAbs > 120) {
-        scratchToggledThisDrag = true;
+      djState.dragAccumAbs += Math.abs(delta);
+      if (!djState.scratchToggledThisDrag && djState.dragAccumAbs > 120) {
+        djState.scratchToggledThisDrag = true;
         if (delta > 0 && !state.disco) {
           setDisco(true);
         } else if (delta < 0 && state.rate <= 0.7 && state.disco) {
@@ -1163,18 +1399,17 @@
     });
 
     const endDrag = (e) => {
-      if (!dragging) return;
-      dragging = false;
+      if (!djState.dragging) return;
+      djState.dragging = false;
       try { dom.djDisc.releasePointerCapture(e.pointerId); } catch (_) {}
     };
     dom.djDisc.addEventListener('pointerup', endDrag);
     dom.djDisc.addEventListener('pointercancel', endDrag);
 
-    // Mouse wheel on DJ disc also smoothly turns speed with spin momentum
     dom.djDisc.addEventListener('wheel', (e) => {
       e.preventDefault();
       const step = e.deltaY < 0 ? 0.08 : -0.08;
-      currentDegPerSec += step > 0 ? 220 : -220;
+      djState.currentDegPerSec += step > 0 ? 220 : -220;
       updateSpeed(state.rate + step);
       if (state.rate >= 1.5 && !state.disco) setDisco(true);
       if (state.rate <= 0.6 && state.disco) setDisco(false);
@@ -1189,6 +1424,165 @@
     });
   }
 
+  /* =========================================================
+   * 14. 360-Degree 3D Conical Tree Rotation (Dirty-Flag + GPU translate3d)
+   * =======================================================*/
+  function updateTreeOrbitNodes(force = false) {
+    if (state.collapsed) return;
+    if (!force && !state.orbitDirty && Math.abs(state.treeYaw - state.lastRenderedYaw) < 1e-4) {
+      return; // ZERO DOM writes when stationary!
+    }
+    state.lastRenderedYaw = state.treeYaw;
+    state.orbitDirty = false;
+
+    const tw = layoutCache.treeW;
+    const th = layoutCache.treeH;
+
+    for (let i = 0; i < state.nodes.length; i++) {
+      const node = state.nodes[i];
+      const c = node.cfg;
+      if (c.rX === 0) {
+        const px = (c.x / 100) * tw;
+        const py = (c.y / 100) * th;
+        node.el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        if (node.lastBright !== '1') {
+          node.lastBright = '1';
+          node.el.style.setProperty('--orbit-bright', '1');
+        }
+        continue;
+      }
+
+      const angle = c.angle0 + state.treeYaw;
+      const sinA = Math.sin(angle);
+      const cosA = Math.cos(angle);
+      const xPct = 50 + sinA * c.rX;
+      const yPct = c.baseY + cosA * c.rY;
+      const scale = 0.76 + (cosA + 1) * 0.17;
+      const brightStr = (0.56 + (cosA + 1) * 0.25).toFixed(3);
+      const zIdx = Math.round(6 + (cosA + 1) * 14);
+
+      c.x = xPct;
+      c.y = yPct;
+
+      const px = (xPct / 100) * tw;
+      const py = (yPct / 100) * th;
+      node.el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+
+      if (zIdx !== node.lastZ) {
+        node.lastZ = zIdx;
+        node.el.style.zIndex = zIdx;
+      }
+      if (brightStr !== node.lastBright) {
+        node.lastBright = brightStr;
+        node.el.style.setProperty('--orbit-bright', brightStr);
+      }
+    }
+  }
+
+  function stepTreeOrbit(dt) {
+    if (state.collapsed) return;
+    if (!state.draggingTree) {
+      const step = Math.min(2.2, dt * 60);
+      if (Math.abs(state.treeYawVel) > 0.0002) {
+        state.treeYaw += state.treeYawVel * step;
+        state.treeYawVel *= Math.pow(0.94, step);
+        state.orbitDirty = true;
+      } else {
+        state.treeYawVel = 0;
+        if (state.disco) {
+          state.treeYaw += 0.018 * state.rate * step;
+          state.orbitDirty = true;
+        }
+      }
+    }
+    updateTreeOrbitNodes(false);
+  }
+
+  function initTreeOrbitRotation() {
+    let lastX = 0;
+    let totalDragPx = 0;
+
+    // Never call setPointerCapture on #treeContainer (would swallow child .naiwa-node clicks!)
+    dom.treeContainer.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('.lux-gift') || state.collapsed) return;
+      state.draggingTree = true;
+      state.justDraggedTree = false;
+      state.treeYawVel = 0;
+      lastX = e.clientX;
+      totalDragPx = 0;
+      dom.treeContainer.classList.add('dragging');
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      if (!state.draggingTree) return;
+      const dx = e.clientX - lastX;
+      lastX = e.clientX;
+      totalDragPx += Math.abs(dx);
+      if (totalDragPx >= 8) {
+        state.justDraggedTree = true;
+      }
+      const deltaYaw = dx * 0.0095;
+      state.treeYaw += deltaYaw;
+      state.treeYawVel = deltaYaw * 0.85;
+      state.orbitDirty = true; // Rendered cleanly once per rAF frame (zero duplicate updates)
+    });
+
+    const endTreeDrag = () => {
+      if (!state.draggingTree) return;
+      state.draggingTree = false;
+      dom.treeContainer.classList.remove('dragging');
+      if (state.justDraggedTree) {
+        setTimeout(() => { state.justDraggedTree = false; }, 90);
+      }
+    };
+
+    window.addEventListener('pointerup', endTreeDrag);
+    window.addEventListener('pointercancel', endTreeDrag);
+  }
+
+  /* =========================================================
+   * 15. Single Master rAF Loop with Background Tab Hibernation
+   * =======================================================*/
+  let masterRafId = null;
+  let lastMasterTime = performance.now();
+
+  function masterTick(now) {
+    if (document.hidden) {
+      masterRafId = null;
+      return;
+    }
+    const dt = Math.min(0.05, Math.max(0.001, (now - lastMasterTime) / 1000));
+    lastMasterTime = now;
+
+    renderCanvases(now, dt);
+    stepDjTurntable(dt);
+    stepTreeOrbit(dt);
+    stepPhysics(dt);
+    if (activeFlyers.length > 0) stepFlyers(now);
+
+    masterRafId = requestAnimationFrame(masterTick);
+  }
+
+  function startMasterLoop() {
+    if (masterRafId !== null || document.hidden) return;
+    lastMasterTime = performance.now();
+    masterRafId = requestAnimationFrame(masterTick);
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (masterRafId !== null) {
+        cancelAnimationFrame(masterRafId);
+        masterRafId = null;
+      }
+    } else {
+      startMasterLoop();
+    }
+  });
+
+  /* =========================================================
+   * 16. UI Event Bindings
+   * =======================================================*/
   const DODGE_TAUNTS = [
     '略略略~',
     '抓不到我！',
@@ -1203,8 +1597,7 @@
   }
 
   function bindEvents() {
-    // Playful elusive BGM close for Gift BGM button:
-    // Desktop: mouseenter jumps 10 times before clickable; Mobile: 5 taps (4 jumps + 5th tap closes)
+    // Desktop: mouseenter jumps 10 times before clickable; Mobile: 5 taps (4 jumps + 5th closes)
     dom.giftBgmBtn.addEventListener('mouseenter', () => {
       if (isTouchDevice() || !state.giftBgmHandle) return;
       if (bgmDodgeState.giftHoverCount < 10) {
@@ -1247,7 +1640,6 @@
 
     dom.rebuildPill.addEventListener('click', rebuildTree);
 
-    // 5 Luxury Gift Boxes -> Randomly trigger one of the 8 major chaos events!
     document.querySelectorAll('.lux-gift').forEach((box) => {
       box.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -1262,7 +1654,6 @@
       });
     });
 
-    // Runaway "别笑了" button!
     dom.runawayBtn.addEventListener('mouseenter', () => {
       if (state.runawayCount < 2) {
         state.runawayCount++;
@@ -1279,109 +1670,13 @@
   }
 
   /* =========================================================
-   * 12.6 360-Degree Swipe/Drag 3D Conical Tree Rotation
-   * =======================================================*/
-  function updateTreeOrbitNodes() {
-    if (state.collapsed) return;
-    state.nodes.forEach((node) => {
-      const c = node.cfg;
-      if (c.rX === 0) {
-        node.el.style.setProperty('--orbit-scale', '1');
-        node.el.style.setProperty('--orbit-bright', '1');
-        return;
-      }
-      const angle = c.angle0 + state.treeYaw;
-      const sinA = Math.sin(angle);
-      const cosA = Math.cos(angle); // +1 = front, -1 = back
-      const xPct = 50 + sinA * c.rX;
-      const yPct = c.baseY + cosA * c.rY;
-      const scale = 0.76 + (cosA + 1) * 0.17; // 0.76 (back) -> 1.10 (front)
-      const bright = 0.56 + (cosA + 1) * 0.25; // 0.56 (back) -> 1.06 (front)
-      const zIdx = Math.round(6 + (cosA + 1) * 14); // 6 (back) -> 34 (front)
-
-      c.x = xPct;
-      c.y = yPct;
-      node.el.style.left = `${xPct.toFixed(2)}%`;
-      node.el.style.top = `${yPct.toFixed(2)}%`;
-      node.el.style.zIndex = zIdx;
-      node.el.style.setProperty('--orbit-scale', scale.toFixed(3));
-      node.el.style.setProperty('--orbit-bright', bright.toFixed(3));
-    });
-  }
-
-  function initTreeOrbitRotation() {
-    let startX = 0;
-    let lastX = 0;
-    let totalDragPx = 0;
-
-    // Smooth inertia & gentle auto-spin loop
-    const orbitLoop = () => {
-      if (!state.collapsed) {
-        if (!state.draggingTree) {
-          if (Math.abs(state.treeYawVel) > 0.0002) {
-            state.treeYaw += state.treeYawVel;
-            state.treeYawVel *= 0.94;
-          } else {
-            state.treeYawVel = 0;
-            // Subtle graceful spin in Disco mode!
-            if (state.disco) {
-              state.treeYaw += 0.018 * state.rate;
-            }
-          }
-        }
-        updateTreeOrbitNodes();
-      }
-      requestAnimationFrame(orbitLoop);
-    };
-    updateTreeOrbitNodes();
-    requestAnimationFrame(orbitLoop);
-
-    dom.treeContainer.addEventListener('pointerdown', (e) => {
-      // Do not hijack gift box clicks
-      if (e.target.closest('.lux-gift') || state.collapsed) return;
-      state.draggingTree = true;
-      state.justDraggedTree = false;
-      state.treeYawVel = 0;
-      startX = e.clientX;
-      lastX = e.clientX;
-      totalDragPx = 0;
-      dom.treeContainer.classList.add('dragging');
-    });
-
-    window.addEventListener('pointermove', (e) => {
-      if (!state.draggingTree) return;
-      const dx = e.clientX - lastX;
-      lastX = e.clientX;
-      totalDragPx += Math.abs(dx);
-      if (totalDragPx >= 8) {
-        state.justDraggedTree = true;
-      }
-      const deltaYaw = dx * 0.0095;
-      state.treeYaw += deltaYaw;
-      state.treeYawVel = deltaYaw * 0.85;
-      updateTreeOrbitNodes();
-    });
-
-    const endTreeDrag = () => {
-      if (!state.draggingTree) return;
-      state.draggingTree = false;
-      dom.treeContainer.classList.remove('dragging');
-      // Keep justDraggedTree true briefly so pointerup-induced click on a Naiwa is ignored after a swipe
-      if (state.justDraggedTree) {
-        setTimeout(() => { state.justDraggedTree = false; }, 90);
-      }
-    };
-
-    window.addEventListener('pointerup', endTreeDrag);
-    window.addEventListener('pointercancel', endTreeDrag);
-  }
-
-  /* =========================================================
-   * 13. Boot
+   * 17. Boot
    * =======================================================*/
   buildTree();
-  initCanvases();
+  handleResize();
   initDjTurntable();
   initTreeOrbitRotation();
   bindEvents();
+  prefetchHotSfx();
+  startMasterLoop();
 })();
