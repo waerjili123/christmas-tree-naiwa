@@ -515,11 +515,11 @@ body.disco-mode .naiwa-node.apex-node.idle {
   100% { transform: scale(1, 1); }
 }
 
-/* Quick Rebuild Floating Pill */
+/* Quick Rebuild Floating Pill — centered between gift boxes and DJ deck */
 .rebuild-pill {
   position: fixed;
   left: 50%;
-  top: 72px;
+  bottom: 164px;
   transform: translateX(-50%);
   z-index: 70;
   padding: 10px 22px;
@@ -1255,6 +1255,9 @@ body.disco-mode .dj-tonearm {
   }
   .dj-value {
     font-size: 17px;
+  }
+  .rebuild-pill {
+    bottom: 138px;
   }
   .daishu-popup {
     right: 12px;
