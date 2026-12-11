@@ -139,13 +139,6 @@
     danceCard: document.getElementById('danceCard'),
     closeDanceBtn: document.getElementById('closeDanceBtn'),
     danceVideo: document.getElementById('danceVideo'),
-    recipientName: document.getElementById('recipientName'),
-    editNameBtn: document.getElementById('editNameBtn'),
-    nameModal: document.getElementById('nameModal'),
-    nameInput: document.getElementById('nameInput'),
-    saveNameBtn: document.getElementById('saveNameBtn'),
-    copyLinkBtn: document.getElementById('copyLinkBtn'),
-    closeModalBtn: document.getElementById('closeModalBtn'),
     bgmBtn: document.getElementById('bgmBtn'),
     giftBgmBtn: document.getElementById('giftBgmBtn'),
     runawayBtn: document.getElementById('runawayBtn'),
@@ -840,58 +833,6 @@
   }
 
   /* =========================================================
-   * 12. Recipient Name Customization & Event Bindings
-   * =======================================================*/
-  function initRecipient() {
-    const params = new URLSearchParams(window.location.search);
-    const to = params.get('to');
-    if (to && to.trim()) {
-      dom.recipientName.textContent = to.trim().slice(0, 24);
-    }
-
-    const openModal = () => {
-      dom.nameInput.value = dom.recipientName.textContent;
-      dom.nameModal.classList.remove('hidden');
-      dom.nameInput.focus();
-    };
-    const closeModal = () => dom.nameModal.classList.add('hidden');
-
-    dom.recipientName.addEventListener('click', openModal);
-    dom.editNameBtn.addEventListener('click', openModal);
-    dom.closeModalBtn.addEventListener('click', closeModal);
-    dom.nameModal.addEventListener('click', (e) => {
-      if (e.target === dom.nameModal) closeModal();
-    });
-
-    dom.saveNameBtn.addEventListener('click', () => {
-      const val = dom.nameInput.value.trim() || 'You';
-      dom.recipientName.textContent = val;
-      const url = new URL(window.location.href);
-      url.searchParams.set('to', val);
-      window.history.replaceState({}, '', url.toString());
-      closeModal();
-    });
-
-    dom.copyLinkBtn.addEventListener('click', async () => {
-      const val = dom.nameInput.value.trim() || dom.recipientName.textContent;
-      dom.recipientName.textContent = val;
-      const url = new URL(window.location.href);
-      url.searchParams.set('to', val);
-      window.history.replaceState({}, '', url.toString());
-      try {
-        await navigator.clipboard.writeText(url.toString());
-        dom.copyLinkBtn.textContent = '✅ 已复制链接！';
-        setTimeout(() => { dom.copyLinkBtn.textContent = '🔗 复制专属链接'; }, 1800);
-      } catch (_) {
-        dom.copyLinkBtn.textContent = '请复制地址栏链接';
-      }
-    });
-  }
-
-  /* =========================================================
-   * 12.5 Mystery Gift Random Deck & Interactive DJ Turntable
-   * =======================================================*/
-  /* =========================================================
    * 12.4 Playful Elusive BGM Close Button (Desktop 10 hovers / Mobile 5 taps)
    * =======================================================*/
   const bgmDodgeState = {
@@ -1441,7 +1382,6 @@
    * =======================================================*/
   buildTree();
   initCanvases();
-  initRecipient();
   initDjTurntable();
   initTreeOrbitRotation();
   bindEvents();
